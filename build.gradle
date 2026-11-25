@@ -134,6 +134,8 @@ dependencies {
     localRuntime files('mods/ftb-quests-neoforge-2101.1.37.jar')
     localRuntime files('mods/create-1.21.1-6.0.10.jar')
     localRuntime files('mods/CreateNumismatics-1.1.0+neoforge-mc1.21.1.jar')
+    localRuntime files('mods/jei-1.21.1-neoforge-19.76.1.481.jar')
+    localRuntime files('mods/mezz_config-1.21.1-neoforge-0.7.1-standalone.jar')
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
