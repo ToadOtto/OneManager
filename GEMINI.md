@@ -20,6 +20,8 @@
 - **Tooltip & Scissor Safety**:
   - Never call `tooltip((Component) null)`—use explicit `shouldDrawTooltip()` checks or remove listeners to prevent scissor stack corruptions.
   - When rendering tooltips over modal dialogs or graph overlays, disable depth test and elevate Z-index (`Z >= 800`) to prevent modals from drawing over them.
+- **No Bold Font**:
+  - Never use `ChatFormatting.BOLD` (or bold font styles) anywhere in UI labels, headers, buttons, cards, or chat/system notifications. For visual hierarchy, use `ScaledLabelComponent`, color contrast, or `ChatFormatting.ITALIC` instead.
 - **Button Click Audio Feedback (Standard Minecraft Button Click)**:
   - All primary navigation tab buttons in the left list, category switching buttons (such as in the professions tab), sub-tabs, interactive cards, and action buttons MUST play the standard Minecraft button click sound from settings:
     `UiSoundHelper.playButtonClick();` (invoking `Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));`).

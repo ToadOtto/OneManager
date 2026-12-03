@@ -1,0 +1,184 @@
+package com.onemanager.faction;
+
+import com.onemanager.data.CharacterWorldData;
+import com.onemanager.data.PlayerCharacterData;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Shared (client + server) faction influence math, sorting, member lookups, and starter seeding.
+ */
+public final class FactionManager {
+
+    public static final int DEFAULT_TEST_TOTAL_NPC = 20;
+    public static final int DEFAULT_TEST_NEUTRAL_NPC = 2;
+
+    public static final int[] DEFAULT_PALETTE = {
+            0x2B7EC1, // Arcane Blue
+            0xC93030, // Crimson
+            0x3BA54A, // Emerald
+            0xE88B1A, // Amber
+            0x8E44AD, // Royal Violet
+            0x16A085, // Teal
+            0xD4AF37, // Gold
+            0xE84393  // Rose
+    };
+
+    private FactionManager() {}
+
+    public static int pickPaletteColor(int index) {
+        return DEFAULT_PALETTE[Math.abs(index) % DEFAULT_PALETTE.length];
+    }
+
+    /**
+     * Effective total NPC count in the settlement, guaranteed >= sum(recruited) + neutral.
+     */
+    public static int getEffectiveTotalNpcPopulation(CharacterWorldData worldData) {
+        if (worldData == null) return 0;
+        int sumRecruited = 0;
+        for (FactionData f : worldData.getAllFactions()) {
+            sumRecruited += Math.max(0, f.getRecruitedNpcCount());
+        }
+        int neutral = Math.max(0, worldData.getNeutralNpcCount());
+        return Math.max(worldData.getTotalNpcPopulation(), sumRecruited + neutral);
+    }
+
+    /**
+     * Integer influence percentage (0..100) for a faction based on its recruited NPC count.
+     */
+    public static int getInfluencePercent(CharacterWorldData worldData, FactionData faction) {
+        if (worldData == null || faction == null) return 0;
+        int total = getEffectiveTotalNpcPopulation(worldData);
+        if (total <= 0) return 0;
+        return Math.max(0, Math.min(100, Math.round((faction.getRecruitedNpcCount() * 100.0f) / total)));
+    }
+
+    /**
+     * Exact influence share [0.0..1.0] for rendering donut segments.
+     */
+    public static double getInfluenceShare(CharacterWorldData worldData, FactionData faction) {
+        if (worldData == null || faction == null) return 0.0;
+        int total = getEffectiveTotalNpcPopulation(worldData);
+        if (total <= 0) return 0.0;
+        return Math.max(0.0, faction.getRecruitedNpcCount() / (double) total);
+    }
+
+    public static int getNeutralPercent(CharacterWorldData worldData) {
+        if (worldData == null) return 0;
+        int total = getEffectiveTotalNpcPopulation(worldData);
+        if (total <= 0) return 0;
+        return Math.max(0, Math.min(100, Math.round((Math.max(0, worldData.getNeutralNpcCount()) * 100.0f) / total)));
+    }
+
+    /**
+     * IDs of the dominant faction(s) — those with the strictly highest recruitedNpcCount > 0.
+     */
+    public static Set<UUID> getDominantFactionIds(CharacterWorldData worldData) {
+        Set<UUID> result = new HashSet<>();
+        if (worldData == null) return result;
+        int maxNpc = 0;
+        for (FactionData f : worldData.getAllFactions()) {
+            if (f.getRecruitedNpcCount() > maxNpc) {
+                maxNpc = f.getRecruitedNpcCount();
+            }
+        }
+        if (maxNpc <= 0) return result;
+        for (FactionData f : worldData.getAllFactions()) {
+            if (f.getRecruitedNpcCount() == maxNpc) {
+                result.add(f.getId());
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Returns all factions sorted by recruitedNpcCount DESC, createdAt ASC, name ASC.
+     */
+    public static List<FactionData> getFactionsSortedByInfluence(CharacterWorldData worldData) {
+        if (worldData == null) return List.of();
+        List<FactionData> list = new ArrayList<>(worldData.getAllFactions());
+        list.sort(Comparator.comparingInt(FactionData::getRecruitedNpcCount).reversed()
+                .thenComparingLong(FactionData::getCreatedAt)
+                .thenComparing(FactionData::getName, String.CASE_INSENSITIVE_ORDER));
+        return list;
+    }
+
+    public static int getPlayerMemberCount(CharacterWorldData worldData, UUID factionId) {
+        if (worldData == null || factionId == null) return 0;
+        String idStr = factionId.toString();
+        int count = 0;
+        for (PlayerCharacterData pd : worldData.getAllPlayerData().values()) {
+            if (idStr.equals(pd.getFactionId())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public static List<PlayerCharacterData> getFactionMembers(CharacterWorldData worldData, UUID factionId) {
+        if (worldData == null || factionId == null) return List.of();
+        String idStr = factionId.toString();
+        List<PlayerCharacterData> members = new ArrayList<>();
+        for (PlayerCharacterData pd : worldData.getAllPlayerData().values()) {
+            if (idStr.equals(pd.getFactionId())) {
+                members.add(pd);
+            }
+        }
+        return members;
+    }
+
+    /**
+     * Seeds the initial 4 test factions with 20 total NPCs:
+     * 50% (10), 25% (5), 10% (2), 5% (1) + 2 neutral (10%).
+     */
+    public static void seedInitialTestFactions(CharacterWorldData worldData) {
+        if (worldData == null) return;
+        long baseTime = 1700000000000L;
+        worldData.setTotalNpcPopulation(DEFAULT_TEST_TOTAL_NPC);
+        worldData.setNeutralNpcCount(DEFAULT_TEST_NEUTRAL_NPC);
+
+        FactionData mages = new FactionData(
+                UUID.fromString("11111111-1111-4111-8111-111111111101"),
+                "Гильдия Магов",
+                "Хранители Тайного Знания",
+                "Люди, Эльфы",
+                "Объединение учёных, алхимиков и чародеев поселения.",
+                "", "", 0x2B7EC1, true, "", FactionBannerData.empty(), 10, baseTime
+        );
+        FactionData knights = new FactionData(
+                UUID.fromString("11111111-1111-4111-8111-111111111102"),
+                "Орден Рыцарей",
+                "Щит Государства",
+                "Люди, Дворфы",
+                "Воинское братство, стоящее на страже законов и порядка.",
+                "", "", 0xC93030, true, "", FactionBannerData.empty(), 5, baseTime + 1
+        );
+        FactionData merchants = new FactionData(
+                UUID.fromString("11111111-1111-4111-8111-111111111103"),
+                "Союз Торговцев",
+                "Золотые Весы",
+                "Любые",
+                "Купеческая гильдия, развивающая ремёсла, караваны и торговлю.",
+                "", "", 0x3BA54A, true, "", FactionBannerData.empty(), 2, baseTime + 2
+        );
+        FactionData forest = new FactionData(
+                UUID.fromString("11111111-1111-4111-8111-111111111104"),
+                "Лесной Клан",
+                "Клыки Леса",
+                "Эльфы, Зверолюды",
+                "Дети диких чащ, чтущие древние традиции и духов леса.",
+                "", "", 0xE88B1A, true, "", FactionBannerData.empty(), 1, baseTime + 3
+        );
+
+        worldData.putSeededFaction(mages);
+        worldData.putSeededFaction(knights);
+        worldData.putSeededFaction(merchants);
+        worldData.putSeededFaction(forest);
+        worldData.setFactionsSeeded(true);
+    }
+}

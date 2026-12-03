@@ -26,6 +26,7 @@ public class ModCreativeModeTabs {
                         output.accept(ModItems.STATE_BRAND.get());
                         output.accept(ModItems.MONARCH_CROWN.get());
                         output.accept(ModItems.NEW_LIFE_STRUCTURE.get());
+                        output.accept(ModItems.NEW_DESTINY.get());
                         output.accept(ModItems.NOTE.get());
                         output.accept(ModItems.MEMORIAL_SIGN.get());
                         output.accept(ModItems.SMALL_TREASURY_CHEST.get());

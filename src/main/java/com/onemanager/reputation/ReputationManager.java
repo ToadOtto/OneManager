@@ -1,6 +1,8 @@
 package com.onemanager.reputation;
 
 import com.onemanager.data.CharacterWorldData;
+import com.onemanager.faction.FactionData;
+import com.onemanager.faction.FactionManager;
 
 import java.util.List;
 import java.util.UUID;
@@ -65,10 +67,12 @@ public final class ReputationManager {
 
     /**
      * Faction influence of the player's faction in percent (0..100).
-     * STUB: the faction influence system is not implemented yet, always returns 0.
      */
     public static int getFactionInfluencePercent(CharacterWorldData worldData, UUID playerUuid) {
-        return 0;
+        if (worldData == null || playerUuid == null) return 0;
+        FactionData faction = worldData.getPlayerFaction(playerUuid);
+        if (faction == null) return 0;
+        return FactionManager.getInfluencePercent(worldData, faction);
     }
 
     /** Remaining cooldown in ticks for the given action, 0 when available. */

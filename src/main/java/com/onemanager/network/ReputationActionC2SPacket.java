@@ -59,7 +59,7 @@ public record ReputationActionC2SPacket(int actionId, boolean positive) implemen
             if (action.isFactionAction()) {
                 int influence = ReputationManager.getFactionInfluencePercent(worldData, player.getUUID());
                 if (influence < action.getRequiredFactionInfluence()) {
-                    fail(player, "Требуется не менее " + action.getRequiredFactionInfluence() + "% влияния фракции. Система влияния фракций в разработке.");
+                    fail(player, "Требуется не менее " + action.getRequiredFactionInfluence() + "% влияния фракции (у вашей фракции: " + influence + "%).");
                     return;
                 }
             }
@@ -98,7 +98,7 @@ public record ReputationActionC2SPacket(int actionId, boolean positive) implemen
             String signed = (delta > 0 ? "+" : "") + delta;
             Component msg = Component.literal("👑 " + action.getName(payload.positive()) + ": ")
                     .withStyle(ChatFormatting.GOLD)
-                    .append(Component.literal(signed + " к репутации Князя").withStyle(delta > 0 ? ChatFormatting.GREEN : ChatFormatting.RED, ChatFormatting.BOLD))
+                    .append(Component.literal(signed + " к репутации Князя").withStyle(delta > 0 ? ChatFormatting.GREEN : ChatFormatting.RED))
                     .append(Component.literal(" (текущая: " + worldData.getKnyazReputation() + ")").withStyle(ChatFormatting.GRAY));
             if (applied == 0) {
                 msg = msg.copy().append(Component.literal(" — шкала уже на пределе.").withStyle(ChatFormatting.DARK_GRAY));

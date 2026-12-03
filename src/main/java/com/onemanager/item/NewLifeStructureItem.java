@@ -3,9 +3,12 @@ package com.onemanager.item;
 import com.onemanager.data.ActiveCharacter;
 import com.onemanager.data.CharacterWorldData;
 import com.onemanager.data.PlayerCharacterData;
+import com.onemanager.data.RebirthMode;
 import com.onemanager.network.NetworkHandler;
 import com.onemanager.network.OpenRebirthScreenS2CPacket;
+import com.onemanager.network.SyncAllCharactersPacket;
 import net.minecraft.ChatFormatting;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -41,8 +44,12 @@ public class NewLifeStructureItem extends Item {
             String race = active != null ? active.getRace() : "";
             String appearance = active != null ? active.getAppearance() : "";
             String desc = active != null ? active.getDescription() : "";
+            String factionId = pd != null ? pd.getFactionId() : "";
 
-            NetworkHandler.sendToPlayer(serverPlayer, new OpenRebirthScreenS2CPacket(true, name, age, race, appearance, desc));
+            NetworkHandler.sendToPlayer(serverPlayer, new SyncAllCharactersPacket(worldData.save(new CompoundTag()), false));
+            NetworkHandler.sendToPlayer(serverPlayer, new OpenRebirthScreenS2CPacket(
+                    RebirthMode.LIFE_STRUCTURE, name, age, race, appearance, desc, factionId
+            ));
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide);
     }

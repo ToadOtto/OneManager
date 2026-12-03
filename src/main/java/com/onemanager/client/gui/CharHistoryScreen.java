@@ -21,9 +21,15 @@ import com.onemanager.data.TreasuryLogEntry;
 import com.onemanager.item.ModItems;
 import com.onemanager.client.gui.law.LawEditScreen;
 import com.onemanager.client.gui.note.NoteViewScreen;
+import com.onemanager.client.gui.faction.FactionEditDraft;
+import com.onemanager.client.gui.faction.FactionImagePicker;
+import com.onemanager.client.gui.faction.FactionLogoCache;
+import com.onemanager.client.gui.faction.InfluenceBoardPanelBuilder;
+import com.onemanager.client.gui.faction.MyFactionPanelBuilder;
 import com.onemanager.client.gui.state.KnyazPanelBuilder;
 import com.onemanager.client.gui.state.ReputationPanelBuilder;
 import com.onemanager.client.gui.state.StateInfoPanelBuilder;
+import com.onemanager.faction.FactionData;
 import com.onemanager.network.BuyTreasuryChestC2SPacket;
 import com.onemanager.network.ClaimLetterPacket;
 import com.onemanager.network.RepealLawPacket;
@@ -180,8 +186,22 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
         public String getTitle() { return title; }
     }
 
+    public enum FactionSubCategory {
+        MY_FACTION("Моя Фракция"),
+        INFLUENCE_BOARD("Доска Влияния");
+
+        private final String title;
+        FactionSubCategory(String title) {
+            this.title = title;
+        }
+        public String getTitle() { return title; }
+    }
+
     private StateSubCategory currentStateSubCategory = null;
     private ProfessionSubCategory currentProfessionSubCategory = ProfessionSubCategory.MY_PROFESSIONS;
+    private FactionSubCategory currentFactionSubCategory = FactionSubCategory.MY_FACTION;
+    private UUID inspectedFactionId = null;
+    private FactionEditDraft factionEditDraft = null;
 
     public static int interpolateColor(int color1, int color2, float factor) {
         factor = Math.max(0.0f, Math.min(1.0f, factor));
@@ -255,11 +275,25 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
         if (this.currentTab == Tab.LETTERS) {
             markLettersAsSeen();
         }
+        if (this.currentTab == Tab.FACTIONS
+                && this.currentFactionSubCategory == FactionSubCategory.MY_FACTION
+                && this.factionEditDraft != null) {
+            return;
+        }
         rebuildUI();
+    }
+
+    public Tab getCurrentTab() {
+        return this.currentTab;
     }
 
     public void setTab(Tab tab) {
         this.currentTab = tab != null ? tab : Tab.POPULATION;
+        if (this.currentTab != Tab.FACTIONS) {
+            this.inspectedFactionId = null;
+            this.factionEditDraft = null;
+            FactionLogoCache.clearPreview();
+        }
         if (this.currentTab == Tab.LETTERS) {
             markLettersAsSeen();
         }
@@ -542,6 +576,7 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
             case TREASURY -> buildTreasuryTab(content);
             case LETTERS -> buildLettersTab(content);
             case LAWS -> buildLawsTab(content);
+            case FACTIONS -> buildFactionsTab(content);
             case PROGRESS -> buildWorldTab(content);
             default -> buildPlaceholderTab(content, this.currentTab.getTitle());
         }
@@ -816,7 +851,8 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
                 }
                 info.child(nameRow);
 
-                String fact = pd.getFaction().isEmpty() ? "Не состоит" : pd.getFaction();
+                String rawFact = worldData != null ? worldData.getFactionDisplayName(pd) : pd.getFaction();
+                String fact = rawFact.isEmpty() ? "Не состоит" : rawFact;
                 info.child(Components.label(Component.literal("Фракция: " + fact).withStyle(ChatFormatting.GRAY)));
 
                 long days = active.getDaysAlive(currentGameTime);
@@ -1838,6 +1874,190 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
         });
 
         return btn;
+    }
+
+    // =========================================================================
+    // TAB 6: FACTIONS (ФРАКЦИИ)
+    // =========================================================================
+    private void buildFactionsTab(FlowLayout parent) {
+        FlowLayout mainLayout = Containers.verticalFlow(Sizing.fill(100), Sizing.fill(100));
+        mainLayout.gap(4);
+
+        // Top Sub-Tabs Navigation Bar: "Моя Фракция" & "Доска Влияния"
+        FlowLayout topNav = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(24));
+        topNav.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+        topNav.gap(8);
+        topNav.margins(Insets.bottom(2));
+
+        boolean isMyFactionTab = this.currentFactionSubCategory == FactionSubCategory.MY_FACTION && this.inspectedFactionId == null;
+        topNav.child(createFactionSubTabButton("Моя Фракция", isMyFactionTab, () -> {
+            this.currentFactionSubCategory = FactionSubCategory.MY_FACTION;
+            this.inspectedFactionId = null;
+            this.factionEditDraft = null;
+            FactionLogoCache.clearPreview();
+            rebuildUI();
+        }));
+
+        boolean isBoardTab = this.currentFactionSubCategory == FactionSubCategory.INFLUENCE_BOARD || this.inspectedFactionId != null;
+        topNav.child(createFactionSubTabButton("Доска Влияния", isBoardTab, () -> {
+            this.currentFactionSubCategory = FactionSubCategory.INFLUENCE_BOARD;
+            this.inspectedFactionId = null;
+            this.factionEditDraft = null;
+            FactionLogoCache.clearPreview();
+            rebuildUI();
+        }));
+
+        mainLayout.child(topNav);
+        mainLayout.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofRgb(0xFF1E222A)).margins(Insets.bottom(2)));
+
+        FlowLayout content = Containers.verticalFlow(Sizing.fill(100), Sizing.expand());
+        content.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+
+        Minecraft mc = Minecraft.getInstance();
+        UUID myUuid = mc.player != null ? mc.player.getUUID() : null;
+        FactionData myFaction = (worldData != null && myUuid != null) ? worldData.getPlayerFaction(myUuid) : null;
+
+        if (this.inspectedFactionId != null) {
+            FactionData target = worldData != null ? worldData.getFactionById(this.inspectedFactionId) : null;
+            if (target == null) {
+                this.inspectedFactionId = null;
+            } else {
+                boolean isOwn = myFaction != null && myFaction.getId().equals(target.getId());
+                content.child(MyFactionPanelBuilder.build(
+                        this.worldData,
+                        target,
+                        isOwn,
+                        true,
+                        this.factionEditDraft,
+                        DARK_SCROLLBAR,
+                        createFactionHostCallbacks()
+                ));
+                mainLayout.child(content);
+                parent.child(mainLayout);
+                return;
+            }
+        }
+
+        if (this.currentFactionSubCategory == FactionSubCategory.MY_FACTION) {
+            content.child(MyFactionPanelBuilder.build(
+                    this.worldData,
+                    myFaction,
+                    true,
+                    false,
+                    this.factionEditDraft,
+                    DARK_SCROLLBAR,
+                    createFactionHostCallbacks()
+            ));
+        } else {
+            content.child(InfluenceBoardPanelBuilder.build(
+                    this.worldData,
+                    DARK_SCROLLBAR,
+                    factionId -> {
+                        this.inspectedFactionId = factionId;
+                        this.factionEditDraft = null;
+                        FactionLogoCache.clearPreview();
+                        rebuildUI();
+                    },
+                    this::openModalOverlay
+            ));
+        }
+
+        mainLayout.child(content);
+        parent.child(mainLayout);
+    }
+
+    private MyFactionPanelBuilder.HostCallbacks createFactionHostCallbacks() {
+        return new MyFactionPanelBuilder.HostCallbacks() {
+            @Override
+            public void startEditing(FactionData faction) {
+                CharHistoryScreen.this.factionEditDraft = new FactionEditDraft(faction);
+                FactionLogoCache.clearPreview();
+                rebuildUI();
+            }
+
+            @Override
+            public void cancelEditing() {
+                CharHistoryScreen.this.factionEditDraft = null;
+                FactionLogoCache.clearPreview();
+                rebuildUI();
+            }
+
+            @Override
+            public void requestRebuild() {
+                rebuildUI();
+            }
+
+            @Override
+            public void backToInfluenceBoard() {
+                CharHistoryScreen.this.inspectedFactionId = null;
+                CharHistoryScreen.this.currentFactionSubCategory = FactionSubCategory.INFLUENCE_BOARD;
+                CharHistoryScreen.this.factionEditDraft = null;
+                FactionLogoCache.clearPreview();
+                rebuildUI();
+            }
+
+            @Override
+            public OverlayContainer<FlowLayout> openModal(FlowLayout modal) {
+                return openModalOverlay(modal);
+            }
+        };
+    }
+
+    private FlowLayout createFactionSubTabButton(String title, boolean isActive, Runnable onClick) {
+        FlowLayout btn = Containers.horizontalFlow(Sizing.fixed(135), Sizing.fixed(22));
+        btn.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+        btn.cursorStyle(CursorStyle.HAND);
+
+        int bgColor = isActive ? 0xFF2A2F3A : 0xFF161820;
+        int hoverColor = isActive ? 0xFF303642 : 0xFF222630;
+        int borderColor = isActive ? 0xFF505A6D : 0xFF262A34;
+
+        btn.surface(Surface.flat(bgColor).and(Surface.outline(borderColor)));
+        btn.child(Components.label(Component.literal(title).withStyle(isActive ? ChatFormatting.WHITE : ChatFormatting.GRAY)));
+
+        btn.mouseEnter().subscribe(() -> {
+            if (!isActive) btn.surface(Surface.flat(hoverColor).and(Surface.outline(0xFF3D4658)));
+        });
+        btn.mouseLeave().subscribe(() -> {
+            if (!isActive) btn.surface(Surface.flat(bgColor).and(Surface.outline(borderColor)));
+        });
+        btn.mouseDown().subscribe((mouseX, mouseY, button) -> {
+            if (button == 0) {
+                UiSoundHelper.playButtonClick();
+                onClick.run();
+                return true;
+            }
+            return false;
+        });
+
+        return btn;
+    }
+
+    public OverlayContainer<FlowLayout> openModalOverlay(FlowLayout modal) {
+        OverlayContainer<FlowLayout> overlay = createOverlay(modal);
+        if (this.uiAdapter != null && this.uiAdapter.rootComponent != null) {
+            this.uiAdapter.rootComponent.child(overlay);
+        }
+        return overlay;
+    }
+
+    @Override
+    public void onFilesDrop(List<java.nio.file.Path> paths) {
+        if (this.currentTab == Tab.FACTIONS && this.factionEditDraft != null && paths != null && !paths.isEmpty()) {
+            try {
+                byte[] bytes = FactionImagePicker.processImageFile(paths.get(0));
+                this.factionEditDraft.pendingLogoBytes = bytes;
+                this.factionEditDraft.logoDirty = true;
+                this.factionEditDraft.errorText = "";
+                FactionLogoCache.setPreviewBytes(bytes);
+                rebuildUI();
+            } catch (Exception e) {
+                this.factionEditDraft.errorText = e.getMessage() != null ? e.getMessage() : "Не удалось загрузить файл";
+                rebuildUI();
+            }
+            return;
+        }
+        super.onFilesDrop(paths);
     }
 
     private void buildPlaceholderTab(FlowLayout parent, String tabName) {
@@ -2945,7 +3165,8 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
         String raceStr = active.getRace().isEmpty() ? "Не указана" : active.getRace();
         detailsFlow.child(createWrappedLabel(Component.literal("Раса: ").withStyle(ChatFormatting.GRAY).append(Component.literal(raceStr).withStyle(ChatFormatting.WHITE))));
 
-        String factStr = pd.getFaction().isEmpty() ? "Не состоит" : pd.getFaction();
+        String rawFactStr = worldData != null ? worldData.getFactionDisplayName(pd) : pd.getFaction();
+        String factStr = rawFactStr.isEmpty() ? "Не состоит" : rawFactStr;
         detailsFlow.child(createWrappedLabel(Component.literal("Фракция: ").withStyle(ChatFormatting.GRAY).append(Component.literal(factStr).withStyle(ChatFormatting.WHITE))));
         detailsFlow.child(createWrappedLabel(Component.literal("Жив: ").withStyle(ChatFormatting.GRAY).append(Component.literal(daysAlive + " полных дней (в мире)").withStyle(ChatFormatting.WHITE))));
 

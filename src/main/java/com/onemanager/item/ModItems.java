@@ -31,6 +31,8 @@ public class ModItems {
 
     public static final DeferredItem<NewLifeStructureItem> NEW_LIFE_STRUCTURE = ITEMS.registerItem("new_life_structure", NewLifeStructureItem::new);
 
+    public static final DeferredItem<NewDestinyItem> NEW_DESTINY = ITEMS.registerItem("new_destiny", NewDestinyItem::new);
+
     public static final DeferredItem<NoteItem> NOTE = ITEMS.register("note",
             () -> new NoteItem(new Item.Properties().stacksTo(1)));
 

@@ -24,6 +24,8 @@ public class PlayerCharacterData {
     public static final String KEY_PROFESSIONS = "professions";
     public static final String KEY_LINEAGE = "lineage";
     public static final String KEY_FACTION = "faction";
+    public static final String KEY_FACTION_ID = "factionId";
+    public static final String KEY_RECEIVED_STARTER_DESTINY = "receivedStarterDestiny";
     public static final String KEY_LICENSES = "licenses";
     public static final String KEY_ACTIVE_CHARACTER = "activeCharacter";
     public static final String KEY_CHARACTER_HISTORY = "characterHistory";
@@ -57,6 +59,8 @@ public class PlayerCharacterData {
     private final Map<String, String> professionStartDates = new LinkedHashMap<>();
     private String lineage = "";
     private String faction = "";
+    private String factionId = "";
+    private boolean receivedStarterDestiny = false;
     private final Set<String> licenses = new LinkedHashSet<>();
     private ActiveCharacter activeCharacter;
     private final List<DeadCharacter> characterHistory = new ArrayList<>();
@@ -203,6 +207,72 @@ public class PlayerCharacterData {
     public void setFaction(String faction) {
         this.faction = faction != null ? faction : "";
         this.lineage = this.faction;
+    }
+
+    public String getFactionId() {
+        return factionId != null ? factionId : "";
+    }
+
+    public UUID getFactionUuid() {
+        if (factionId == null || factionId.isEmpty()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(factionId);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    public void setFactionId(String factionId) {
+        this.factionId = factionId != null ? factionId : "";
+    }
+
+    public void setFaction(UUID id, String displayName) {
+        this.factionId = id != null ? id.toString() : "";
+        setFaction(displayName);
+    }
+
+    public void clearFaction() {
+        this.factionId = "";
+        setFaction("");
+    }
+
+    public boolean hasReceivedStarterDestiny() {
+        return receivedStarterDestiny;
+    }
+
+    public void setReceivedStarterDestiny(boolean receivedStarterDestiny) {
+        this.receivedStarterDestiny = receivedStarterDestiny;
+    }
+
+    /**
+     * Resets all OneManager progression for the player when using New Destiny.
+     * Preserves receivedStarterDestiny = true.
+     */
+    public void resetForNewDestiny() {
+        this.activeCharacter = null;
+        this.characterHistory.clear();
+        this.professions.clear();
+        this.professionProgress.clear();
+        this.professionStartDates.clear();
+        this.licenses.clear();
+        this.mailbox.clear();
+        this.pendingRemains.clear();
+        this.reputationCooldowns.clear();
+        this.clearFaction();
+        this.mainProfessionSlots = 1;
+        this.secondaryProfessionSlots = 2;
+        this.stateBrands = 0;
+        this.taxStatus = 0L;
+        this.brandTier = 0;
+        this.brandProgress = 0L;
+        this.lastBrandResetTime = 0L;
+        this.onlineBrandTicks = 0;
+        this.weeklyDeposit = 0L;
+        this.leftMainThisCycle = false;
+        this.leftSecondaryThisCycle = false;
+        this.receivedStarterDestiny = true;
     }
 
     // --- Licenses ---
@@ -643,6 +713,8 @@ public class PlayerCharacterData {
 
         tag.putString(KEY_LINEAGE, lineage);
         tag.putString(KEY_FACTION, faction);
+        tag.putString(KEY_FACTION_ID, factionId != null ? factionId : "");
+        tag.putBoolean(KEY_RECEIVED_STARTER_DESTINY, receivedStarterDestiny);
 
         ListTag licenseTag = new ListTag();
         for (String lic : licenses) {
@@ -734,6 +806,14 @@ public class PlayerCharacterData {
 
         if (tag.contains(KEY_FACTION, Tag.TAG_STRING)) {
             data.setFaction(tag.getString(KEY_FACTION));
+        }
+
+        if (tag.contains(KEY_FACTION_ID, Tag.TAG_STRING)) {
+            data.setFactionId(tag.getString(KEY_FACTION_ID));
+        }
+
+        if (tag.contains(KEY_RECEIVED_STARTER_DESTINY, Tag.TAG_BYTE)) {
+            data.setReceivedStarterDestiny(tag.getBoolean(KEY_RECEIVED_STARTER_DESTINY));
         }
 
         if (tag.contains(KEY_LICENSES, Tag.TAG_LIST)) {

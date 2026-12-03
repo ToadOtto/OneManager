@@ -2,10 +2,14 @@ package com.onemanager.client;
 
 import com.onemanager.client.gui.CharHistoryScreen;
 import com.onemanager.client.gui.RebirthScreen;
+import com.onemanager.client.gui.faction.FactionLogoCache;
 import com.onemanager.data.CharacterWorldData;
 import com.onemanager.data.PlayerCharacterData;
+import com.onemanager.data.RebirthMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.nbt.CompoundTag;
+
+import java.util.UUID;
 
 public class ClientPacketHandler {
     public static CharacterWorldData lastKnownWorldData = null;
@@ -33,8 +37,20 @@ public class ClientPacketHandler {
         }
     }
 
-    public static void openRebirthScreen(boolean isRewrite, String name, int age, String race, String appearance, String description) {
-        Minecraft.getInstance().setScreen(new RebirthScreen(isRewrite, name, age, race, appearance, description, ""));
+    public static void openRebirthScreen(RebirthMode mode, String name, int age, String race, String appearance, String description, String factionId) {
+        Minecraft.getInstance().setScreen(new RebirthScreen(mode, name, age, race, appearance, description, "", factionId));
+    }
+
+    public static void handleSyncFactionLogo(String factionIdStr, String logoHash, byte[] pngBytes) {
+        try {
+            UUID fId = UUID.fromString(factionIdStr);
+            FactionLogoCache.put(fId, logoHash, pngBytes);
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.screen instanceof CharHistoryScreen screen && screen.getCurrentTab() == CharHistoryScreen.Tab.FACTIONS) {
+                screen.rebuildUI();
+            }
+        } catch (IllegalArgumentException ignored) {
+        }
     }
 
     public static void openTreasuryReasonScreen(int amount, boolean demolition, String coords) {

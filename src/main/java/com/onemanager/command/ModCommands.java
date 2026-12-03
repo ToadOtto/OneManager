@@ -6,9 +6,13 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.onemanager.data.CharacterWorldData;
+import com.onemanager.faction.FactionData;
+import com.onemanager.faction.FactionLogoStorage;
+import com.onemanager.faction.FactionManager;
 import com.onemanager.item.ModItems;
 import com.onemanager.network.NetworkHandler;
 import com.onemanager.network.SyncAllCharactersPacket;
+import com.onemanager.network.SyncFactionLogoS2CPacket;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -42,8 +46,36 @@ public class ModCommands {
         if (event.getEntity() instanceof ServerPlayer player) {
             CharacterWorldData worldData = CharacterWorldData.get(player.server);
             worldData.updatePlayerName(player.getUUID(), player.getName().getString());
+            PlayerCharacterData pd = worldData.getOrCreatePlayerData(player.getUUID());
+
+            if (!pd.hasActiveCharacter() && !pd.hasReceivedStarterDestiny()) {
+                pd.setReceivedStarterDestiny(true);
+                ItemStack destinyStack = new ItemStack(ModItems.NEW_DESTINY.get());
+                if (!player.getInventory().add(destinyStack)) {
+                    player.drop(destinyStack, false);
+                }
+                player.inventoryMenu.broadcastChanges();
+                player.sendSystemMessage(
+                        Component.literal("Вы получили предмет «Новая Судьба»! Используйте его ПКМ, чтобы создать персонажа и выбрать фракцию.")
+                                .withStyle(ChatFormatting.LIGHT_PURPLE)
+                );
+            }
+
             worldData.setDirty();
             NetworkHandler.sendToPlayer(player, new SyncAllCharactersPacket(worldData.save(new CompoundTag()), false));
+
+            for (FactionData faction : worldData.getAllFactions()) {
+                if (faction.getLogoHash() != null && !faction.getLogoHash().isEmpty()) {
+                    byte[] bytes = FactionLogoStorage.loadLogo(player.server, faction.getId());
+                    if (bytes.length > 0) {
+                        NetworkHandler.sendToPlayer(player, new SyncFactionLogoS2CPacket(
+                                faction.getId().toString(),
+                                faction.getLogoHash(),
+                                bytes
+                        ));
+                    }
+                }
+            }
         }
     }
 
@@ -978,7 +1010,7 @@ public class ModCommands {
                     if (player != null) {
                         return getFaction(ctx.getSource(), player);
                     } else {
-                        ctx.getSource().sendFailure(Component.literal("Используйте: /" + name + " <get|set> ...").withStyle(ChatFormatting.RED));
+                        ctx.getSource().sendFailure(Component.literal("Используйте: /" + name + " <get|set|list|npc|neutral|total|reseed> ...").withStyle(ChatFormatting.RED));
                         return 0;
                     }
                 })
@@ -994,6 +1026,9 @@ public class ModCommands {
                                 })
                         )
                 )
+                .then(Commands.literal("list")
+                        .executes(ctx -> listFactions(ctx.getSource()))
+                )
                 .then(Commands.literal("set")
                         .requires(source -> source.hasPermission(2))
                         .then(Commands.argument("targets", EntityArgument.players())
@@ -1005,7 +1040,85 @@ public class ModCommands {
                                         })
                                 )
                         )
+                )
+                .then(Commands.literal("npc")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("count", IntegerArgumentType.integer(0))
+                                .then(Commands.argument("factionName", StringArgumentType.greedyString())
+                                        .executes(ctx -> {
+                                            int count = IntegerArgumentType.getInteger(ctx, "count");
+                                            String factionName = StringArgumentType.getString(ctx, "factionName");
+                                            return setFactionNpcCount(ctx.getSource(), factionName, count);
+                                        })
+                                )
+                        )
+                )
+                .then(Commands.literal("neutral")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("count", IntegerArgumentType.integer(0))
+                                .executes(ctx -> {
+                                    int count = IntegerArgumentType.getInteger(ctx, "count");
+                                    CharacterWorldData wd = CharacterWorldData.get(ctx.getSource().getServer());
+                                    wd.setNeutralNpcCount(count);
+                                    NetworkHandler.broadcastToAll(new SyncAllCharactersPacket(wd.save(new CompoundTag()), false));
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Нейтральных НПС жителей установлено: " + count).withStyle(ChatFormatting.GREEN), true);
+                                    return 1;
+                                })
+                        )
+                )
+                .then(Commands.literal("total")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("count", IntegerArgumentType.integer(0))
+                                .executes(ctx -> {
+                                    int count = IntegerArgumentType.getInteger(ctx, "count");
+                                    CharacterWorldData wd = CharacterWorldData.get(ctx.getSource().getServer());
+                                    wd.setTotalNpcPopulation(count);
+                                    NetworkHandler.broadcastToAll(new SyncAllCharactersPacket(wd.save(new CompoundTag()), false));
+                                    ctx.getSource().sendSuccess(() -> Component.literal("Общее население НПС установлено: " + count).withStyle(ChatFormatting.GREEN), true);
+                                    return 1;
+                                })
+                        )
+                )
+                .then(Commands.literal("reseed")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            MinecraftServer server = ctx.getSource().getServer();
+                            CharacterWorldData wd = CharacterWorldData.get(server);
+                            wd.reseedTestFactions(server);
+                            NetworkHandler.broadcastToAll(new SyncAllCharactersPacket(wd.save(new CompoundTag()), false));
+                            ctx.getSource().sendSuccess(() -> Component.literal("Стартовые 4 тестовые фракции и 20 НПС жителей переинициализированы.").withStyle(ChatFormatting.GREEN), true);
+                            return 1;
+                        })
                 );
+    }
+
+    private static int listFactions(CommandSourceStack source) {
+        CharacterWorldData wd = CharacterWorldData.get(source.getServer());
+        int totalNpc = FactionManager.getEffectiveTotalNpcPopulation(wd);
+        int neutralNpc = wd.getNeutralNpcCount();
+        source.sendSuccess(() -> Component.literal("Фракции (НПС всего: " + totalNpc + ", нейтральных: " + neutralNpc + "):").withStyle(ChatFormatting.GOLD), false);
+        for (FactionData f : FactionManager.getFactionsSortedByInfluence(wd)) {
+            int pct = FactionManager.getInfluencePercent(wd, f);
+            int players = FactionManager.getPlayerMemberCount(wd, f.getId());
+            source.sendSuccess(() -> Component.literal(" - " + f.getName() + " | " + pct + "% (" + f.getRecruitedNpcCount() + " НПС) | " + players + " игр. | " + (f.isOpenForJoining() ? "Открыта" : "Закрыта"))
+                    .withStyle(ChatFormatting.GRAY), false);
+        }
+        return 1;
+    }
+
+    private static int setFactionNpcCount(CommandSourceStack source, String factionName, int count) {
+        CharacterWorldData wd = CharacterWorldData.get(source.getServer());
+        FactionData faction = wd.getFactionByName(factionName);
+        if (faction == null) {
+            source.sendFailure(Component.literal("Фракция «" + factionName + "» не найдена.").withStyle(ChatFormatting.RED));
+            return 0;
+        }
+        faction.setRecruitedNpcCount(count);
+        wd.setDirty();
+        NetworkHandler.broadcastToAll(new SyncAllCharactersPacket(wd.save(new CompoundTag()), false));
+        int pct = FactionManager.getInfluencePercent(wd, faction);
+        source.sendSuccess(() -> Component.literal("У фракции «" + faction.getName() + "» завербованных НПС: " + count + " (" + pct + "%).").withStyle(ChatFormatting.GREEN), true);
+        return 1;
     }
 
     private static int getFaction(CommandSourceStack source, ServerPlayer target) {
@@ -1015,29 +1128,37 @@ public class ModCommands {
         source.sendSuccess(() ->
                 Component.literal("Фракция игрока " + target.getName().getString() + ": ")
                         .withStyle(ChatFormatting.GRAY)
-                        .append(Component.literal(display).withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)),
+                        .append(Component.literal(display).withStyle(ChatFormatting.GOLD)),
                 false
         );
         return 1;
     }
 
-    private static int setFaction(CommandSourceStack source, Collection<ServerPlayer> targets, String faction) {
-        CharacterWorldData worldData = null;
+    private static int setFaction(CommandSourceStack source, Collection<ServerPlayer> targets, String factionName) {
+        MinecraftServer server = source.getServer();
+        CharacterWorldData worldData = CharacterWorldData.get(server);
+        FactionData existing = worldData.getFactionByName(factionName);
+        if (existing == null) {
+            existing = worldData.createFaction(factionName, "", "", "", FactionManager.pickPaletteColor(worldData.getAllFactions().size()));
+        }
+        if (existing == null) {
+            source.sendFailure(Component.literal("Некорректное название фракции.").withStyle(ChatFormatting.RED));
+            return 0;
+        }
+
         for (ServerPlayer target : targets) {
-            worldData = CharacterWorldData.get(target.server);
             worldData.updatePlayerName(target.getUUID(), target.getName().getString());
-            worldData.setFaction(target.getUUID(), faction);
+            worldData.assignPlayerToFaction(target.getUUID(), existing.getId(), server);
             target.sendSystemMessage(
                     Component.literal("Ваша фракция установлена на: ")
                             .withStyle(ChatFormatting.GRAY)
-                            .append(Component.literal(faction).withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD))
+                            .append(Component.literal(existing.getName()).withStyle(ChatFormatting.GOLD))
             );
         }
-        if (worldData != null) {
-            NetworkHandler.broadcastToAll(new SyncAllCharactersPacket(worldData.save(new CompoundTag()), false));
-        }
+        NetworkHandler.broadcastToAll(new SyncAllCharactersPacket(worldData.save(new CompoundTag()), false));
+        final String finalName = existing.getName();
         source.sendSuccess(() ->
-                Component.literal("Фракция установлена на \"" + faction + "\" для " + targets.size() + " игроков.")
+                Component.literal("Фракция установлена на \"" + finalName + "\" для " + targets.size() + " игроков.")
                         .withStyle(ChatFormatting.GREEN),
                 true
         );

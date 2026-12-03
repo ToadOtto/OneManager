@@ -240,16 +240,16 @@ public final class ReputationPanelBuilder {
 
         FlowLayout leftTop = Containers.horizontalFlow(Sizing.content(), Sizing.content());
         leftTop.gap(5);
-        leftTop.child(createActionButton(ReputationAction.PROPAGANDA, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
-        leftTop.child(createActionButton(ReputationAction.SUPPORT, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
-        leftTop.child(createActionButton(ReputationAction.RUMORS, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        leftTop.child(createActionButton(worldData, ReputationAction.PROPAGANDA, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        leftTop.child(createActionButton(worldData, ReputationAction.SUPPORT, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        leftTop.child(createActionButton(worldData, ReputationAction.RUMORS, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
         leftCol.child(leftTop);
 
         FlowLayout leftBottom = Containers.horizontalFlow(Sizing.content(), Sizing.content());
         leftBottom.gap(5);
-        leftBottom.child(createActionButton(ReputationAction.REPRESSION, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
-        leftBottom.child(createActionButton(ReputationAction.CELEBRATION, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
-        leftBottom.child(createActionButton(ReputationAction.PARADE, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        leftBottom.child(createActionButton(worldData, ReputationAction.REPRESSION, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        leftBottom.child(createActionButton(worldData, ReputationAction.CELEBRATION, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        leftBottom.child(createActionButton(worldData, ReputationAction.PARADE, false, myPd, amIKnyaz, isDev, now, onActionTriggered));
         leftCol.child(leftBottom);
 
         row.child(leftCol);
@@ -297,16 +297,16 @@ public final class ReputationPanelBuilder {
 
         FlowLayout rightTop = Containers.horizontalFlow(Sizing.content(), Sizing.content());
         rightTop.gap(5);
-        rightTop.child(createActionButton(ReputationAction.SUPPORT, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
-        rightTop.child(createActionButton(ReputationAction.RUMORS, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
-        rightTop.child(createActionButton(ReputationAction.PROPAGANDA, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        rightTop.child(createActionButton(worldData, ReputationAction.SUPPORT, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        rightTop.child(createActionButton(worldData, ReputationAction.RUMORS, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        rightTop.child(createActionButton(worldData, ReputationAction.PROPAGANDA, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
         rightCol.child(rightTop);
 
         FlowLayout rightBottom = Containers.horizontalFlow(Sizing.content(), Sizing.content());
         rightBottom.gap(5);
-        rightBottom.child(createActionButton(ReputationAction.CELEBRATION, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
-        rightBottom.child(createActionButton(ReputationAction.PARADE, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
-        rightBottom.child(createActionButton(ReputationAction.REPRESSION, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        rightBottom.child(createActionButton(worldData, ReputationAction.CELEBRATION, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        rightBottom.child(createActionButton(worldData, ReputationAction.PARADE, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
+        rightBottom.child(createActionButton(worldData, ReputationAction.REPRESSION, true, myPd, amIKnyaz, isDev, now, onActionTriggered));
         rightCol.child(rightBottom);
 
         row.child(rightCol);
@@ -346,7 +346,7 @@ public final class ReputationPanelBuilder {
         return box;
     }
 
-    private static FlowLayout createActionButton(ReputationAction action, boolean positive,
+    private static FlowLayout createActionButton(CharacterWorldData worldData, ReputationAction action, boolean positive,
                                                  PlayerCharacterData myPd, boolean amIKnyaz, boolean isDev,
                                                  long now, Runnable onActionTriggered) {
         String labelText = (positive ? "+" : "-") + action.getMagnitude();
@@ -360,7 +360,10 @@ public final class ReputationPanelBuilder {
         long cdRem = ReputationManager.getCooldownRemaining(lastUsed, action, now);
         boolean onCooldown = cdRem > 0;
         boolean isFaction = action.isFactionAction();
-        boolean canClick = (!amIKnyaz || isDev) && !onCooldown && !isFaction;
+        UUID myUuid = myPd != null ? myPd.getPlayerUuid() : (Minecraft.getInstance().player != null ? Minecraft.getInstance().player.getUUID() : null);
+        int myFactionInf = ReputationManager.getFactionInfluencePercent(worldData, myUuid);
+        boolean meetsFactionReq = !isFaction || myFactionInf >= action.getRequiredFactionInfluence();
+        boolean canClick = (!amIKnyaz || isDev) && !onCooldown && meetsFactionReq;
 
         int bgColor;
         int borderColor;
@@ -392,11 +395,14 @@ public final class ReputationPanelBuilder {
 
         if (amIKnyaz && !isDev) {
             sb.append("\n§cКнязь не может влиять на собственную репутацию.§r");
-        } else if (isFaction) {
-            sb.append("\n§eТребуется от ").append(action.getRequiredFactionInfluence())
-                    .append("% влияния фракции (в разработке).§r");
+        } else if (!meetsFactionReq) {
+            sb.append("\n§cТребуется от ").append(action.getRequiredFactionInfluence())
+                    .append("% влияния фракции (сейчас: ").append(myFactionInf).append("%).§r");
         } else if (onCooldown) {
             sb.append("\n§cКулдаун: осталось ").append(ReputationManager.formatTicks(cdRem)).append("§r");
+        } else if (isFaction) {
+            sb.append("\n§aДоступно (влияние фракции: ").append(myFactionInf).append("% / от ")
+                    .append(action.getRequiredFactionInfluence()).append("%)§r");
         } else {
             sb.append("\n§aДоступно для использования§r");
         }
@@ -420,8 +426,8 @@ public final class ReputationPanelBuilder {
                     }
                 } else if (amIKnyaz && !isDev) {
                     sendLocalActionbar("Князь не может влиять на собственную репутацию.");
-                } else if (isFaction) {
-                    sendLocalActionbar("Действия фракций находятся в разработке.");
+                } else if (!meetsFactionReq) {
+                    sendLocalActionbar("Требуется от " + action.getRequiredFactionInfluence() + "% влияния фракции (сейчас: " + myFactionInf + "%).");
                 } else if (onCooldown) {
                     sendLocalActionbar("Действие на кулдауне: осталось " + ReputationManager.formatTicks(cdRem));
                 }

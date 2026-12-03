@@ -187,6 +187,24 @@ public class NetworkHandler {
                 LockpickSyncS2CPacket::handle
         );
 
+        registrar.playToServer(
+                UpdateFactionC2SPacket.TYPE,
+                UpdateFactionC2SPacket.STREAM_CODEC,
+                UpdateFactionC2SPacket::handle
+        );
+
+        registrar.playToServer(
+                UploadFactionLogoC2SPacket.TYPE,
+                UploadFactionLogoC2SPacket.STREAM_CODEC,
+                UploadFactionLogoC2SPacket::handle
+        );
+
+        registrar.playToClient(
+                SyncFactionLogoS2CPacket.TYPE,
+                SyncFactionLogoS2CPacket.STREAM_CODEC,
+                SyncFactionLogoS2CPacket::handle
+        );
+
         OneManager.LOGGER.info("Registered network payloads for OneManager.");
     }
 

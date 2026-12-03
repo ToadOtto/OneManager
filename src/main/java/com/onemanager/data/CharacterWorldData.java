@@ -2,6 +2,10 @@ package com.onemanager.data;
 
 import com.onemanager.OneManager;
 import com.onemanager.block.entity.TreasuryChestBlockEntity;
+import com.onemanager.faction.FactionBannerData;
+import com.onemanager.faction.FactionData;
+import com.onemanager.faction.FactionLogoStorage;
+import com.onemanager.faction.FactionManager;
 import com.onemanager.heist.HeistSession;
 import com.onemanager.reputation.ReputationChange;
 import com.onemanager.reputation.ReputationManager;
@@ -68,6 +72,10 @@ public class CharacterWorldData extends SavedData {
     public static final String KEY_KNYAZ_COUNT = "knyaz_count";
     public static final String KEY_TOTAL_DEPOSITED = "total_treasury_deposited";
     public static final String KEY_FOUNDATION_DATE = "foundation_date";
+    public static final String KEY_FACTIONS = "factions";
+    public static final String KEY_TOTAL_NPC_POPULATION = "faction_total_npc_population";
+    public static final String KEY_NEUTRAL_NPC_COUNT = "faction_neutral_npc_count";
+    public static final String KEY_FACTIONS_SEEDED = "factions_seeded";
 
     public static final int DEFAULT_TAX_RATE = 10;
     public static final int TAX_CYCLE_TICKS = 24000; // 20 minutes (20 * 60 * 20) = 1 in-game day
@@ -100,6 +108,10 @@ public class CharacterWorldData extends SavedData {
     private int knyazCount = 0;
     private long totalTreasuryDeposited = 0L;
     private String foundationDate = "";
+    private final Map<UUID, FactionData> factions = new ConcurrentHashMap<>();
+    private int totalNpcPopulation = FactionManager.DEFAULT_TEST_TOTAL_NPC;
+    private int neutralNpcCount = FactionManager.DEFAULT_TEST_NEUTRAL_NPC;
+    private boolean factionsSeeded = false;
 
     public static final SavedData.Factory<CharacterWorldData> FACTORY = new SavedData.Factory<>(
             CharacterWorldData::new,
@@ -144,6 +156,7 @@ public class CharacterWorldData extends SavedData {
             }
         } catch (Exception ignored) {
         }
+        worldData.ensureTestFactionsSeeded();
         return worldData;
     }
 
@@ -223,12 +236,238 @@ public class CharacterWorldData extends SavedData {
 
     public String getFaction(UUID uuid) {
         PlayerCharacterData data = getPlayerData(uuid);
-        return data != null ? data.getFaction() : "";
+        if (data == null) return "";
+        return getFactionDisplayName(data);
     }
 
     public void setFaction(UUID uuid, String faction) {
         PlayerCharacterData data = getOrCreatePlayerData(uuid);
-        data.setFaction(faction);
+        if (faction == null || faction.trim().isEmpty()) {
+            UUID oldId = data.getFactionUuid();
+            data.clearFaction();
+            cleanupFactionIfEmpty(oldId, null, null);
+            setDirty();
+            return;
+        }
+        FactionData matched = getFactionByName(faction);
+        if (matched != null) {
+            assignPlayerToFaction(uuid, matched.getId(), null);
+        } else {
+            data.setFaction(faction);
+            setDirty();
+        }
+    }
+
+    public void ensureTestFactionsSeeded() {
+        if (!factionsSeeded && factions.isEmpty()) {
+            FactionManager.seedInitialTestFactions(this);
+            setDirty();
+        }
+    }
+
+    public void reseedTestFactions(@Nullable MinecraftServer server) {
+        for (UUID oldId : new java.util.ArrayList<>(factions.keySet())) {
+            if (server != null) {
+                FactionLogoStorage.deleteLogo(server, oldId);
+            }
+        }
+        factions.clear();
+        for (PlayerCharacterData pd : players.values()) {
+            pd.clearFaction();
+        }
+        FactionManager.seedInitialTestFactions(this);
+        setDirty();
+    }
+
+    public void putSeededFaction(FactionData faction) {
+        if (faction != null) {
+            factions.put(faction.getId(), faction);
+        }
+    }
+
+    public Collection<FactionData> getAllFactions() {
+        return Collections.unmodifiableCollection(factions.values());
+    }
+
+    @Nullable
+    public FactionData getFactionById(@Nullable UUID factionId) {
+        return factionId != null ? factions.get(factionId) : null;
+    }
+
+    @Nullable
+    public FactionData getFactionByName(@Nullable String name) {
+        if (name == null || name.trim().isEmpty()) return null;
+        String target = name.trim();
+        for (FactionData f : factions.values()) {
+            if (f.getName().equalsIgnoreCase(target)) {
+                return f;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    public FactionData getPlayerFaction(@Nullable UUID playerUuid) {
+        PlayerCharacterData pd = getPlayerData(playerUuid);
+        if (pd == null) return null;
+        UUID fId = pd.getFactionUuid();
+        if (fId != null) {
+            FactionData byId = factions.get(fId);
+            if (byId != null) return byId;
+        }
+        if (!pd.getFaction().isEmpty()) {
+            return getFactionByName(pd.getFaction());
+        }
+        return null;
+    }
+
+    public String getFactionDisplayName(@Nullable PlayerCharacterData pd) {
+        if (pd == null) return "";
+        UUID fId = pd.getFactionUuid();
+        if (fId != null) {
+            FactionData byId = factions.get(fId);
+            if (byId != null) {
+                return byId.getName();
+            }
+        }
+        return pd.getFaction();
+    }
+
+    @Nullable
+    public FactionData createFaction(String name, String subtitle, String races, String description, int colorRgb) {
+        String cleanName = name != null ? name.trim() : "";
+        if (cleanName.isEmpty() || getFactionByName(cleanName) != null) {
+            return null;
+        }
+        UUID id = UUID.randomUUID();
+        FactionData faction = new FactionData(id, cleanName, subtitle, races, description, colorRgb);
+        factions.put(id, faction);
+        setDirty();
+        return faction;
+    }
+
+    public boolean updateFaction(
+            UUID factionId,
+            String name,
+            String subtitle,
+            String races,
+            String description,
+            String residence,
+            String residenceAddress,
+            int colorRgb,
+            boolean openForJoining,
+            FactionBannerData banner
+    ) {
+        FactionData faction = getFactionById(factionId);
+        if (faction == null) return false;
+
+        String cleanName = name != null ? name.trim() : "";
+        if (cleanName.isEmpty()) return false;
+
+        FactionData existing = getFactionByName(cleanName);
+        if (existing != null && !existing.getId().equals(factionId)) {
+            return false;
+        }
+
+        faction.setName(cleanName);
+        faction.setSubtitle(subtitle);
+        faction.setRaces(races);
+        faction.setDescription(description);
+        faction.setResidence(residence);
+        faction.setResidenceAddress(residenceAddress);
+        faction.setColorRgb(colorRgb);
+        faction.setOpenForJoining(openForJoining);
+        if (banner != null) {
+            faction.setBanner(banner);
+        }
+
+        String idStr = factionId.toString();
+        for (PlayerCharacterData pd : players.values()) {
+            if (idStr.equals(pd.getFactionId())) {
+                pd.setFaction(factionId, faction.getName());
+            }
+        }
+        setDirty();
+        return true;
+    }
+
+    public boolean assignPlayerToFaction(UUID playerUuid, UUID newFactionId, @Nullable MinecraftServer server) {
+        FactionData target = getFactionById(newFactionId);
+        if (playerUuid == null || target == null) {
+            return false;
+        }
+        PlayerCharacterData pd = getOrCreatePlayerData(playerUuid);
+        UUID oldFactionId = pd.getFactionUuid();
+        pd.setFaction(target.getId(), target.getName());
+        cleanupFactionIfEmpty(oldFactionId, newFactionId, server);
+        setDirty();
+        return true;
+    }
+
+    public void cleanupFactionIfEmpty(@Nullable UUID oldFactionId, @Nullable UUID newFactionId, @Nullable MinecraftServer server) {
+        if (oldFactionId == null || oldFactionId.equals(newFactionId)) {
+            return;
+        }
+        if (FactionManager.getPlayerMemberCount(this, oldFactionId) == 0) {
+            removeFaction(oldFactionId, server);
+        }
+    }
+
+    public boolean removeFaction(@Nullable UUID factionId, @Nullable MinecraftServer server) {
+        if (factionId == null) return false;
+        FactionData removed = factions.remove(factionId);
+        if (removed == null) return false;
+
+        if (removed.getRecruitedNpcCount() > 0) {
+            this.neutralNpcCount += removed.getRecruitedNpcCount();
+            int minTotal = 0;
+            for (FactionData f : factions.values()) {
+                minTotal += f.getRecruitedNpcCount();
+            }
+            minTotal += this.neutralNpcCount;
+            if (this.totalNpcPopulation < minTotal) {
+                this.totalNpcPopulation = minTotal;
+            }
+        }
+
+        String idStr = factionId.toString();
+        for (PlayerCharacterData pd : players.values()) {
+            if (idStr.equals(pd.getFactionId())) {
+                pd.clearFaction();
+            }
+        }
+
+        if (server != null) {
+            FactionLogoStorage.deleteLogo(server, factionId);
+        }
+        setDirty();
+        return true;
+    }
+
+    public int getTotalNpcPopulation() {
+        return totalNpcPopulation;
+    }
+
+    public void setTotalNpcPopulation(int totalNpcPopulation) {
+        this.totalNpcPopulation = Math.max(0, totalNpcPopulation);
+        setDirty();
+    }
+
+    public int getNeutralNpcCount() {
+        return neutralNpcCount;
+    }
+
+    public void setNeutralNpcCount(int neutralNpcCount) {
+        this.neutralNpcCount = Math.max(0, neutralNpcCount);
+        setDirty();
+    }
+
+    public boolean isFactionsSeeded() {
+        return factionsSeeded;
+    }
+
+    public void setFactionsSeeded(boolean factionsSeeded) {
+        this.factionsSeeded = factionsSeeded;
         setDirty();
     }
 
@@ -413,6 +652,10 @@ public class CharacterWorldData extends SavedData {
 
     public boolean hasKnyaz() {
         return knyazName != null && !knyazName.isEmpty();
+    }
+
+    public void clearKnyaz() {
+        setKnyaz("", null);
     }
 
     // --- Knyaz Reputation (Репутация Князя) ---
@@ -1143,6 +1386,15 @@ public class CharacterWorldData extends SavedData {
             compoundTag.putString(KEY_FOUNDATION_DATE, foundationDate);
         }
 
+        ListTag factionsList = new ListTag();
+        for (FactionData faction : factions.values()) {
+            factionsList.add(faction.toNBT());
+        }
+        compoundTag.put(KEY_FACTIONS, factionsList);
+        compoundTag.putInt(KEY_TOTAL_NPC_POPULATION, totalNpcPopulation);
+        compoundTag.putInt(KEY_NEUTRAL_NPC_COUNT, neutralNpcCount);
+        compoundTag.putBoolean(KEY_FACTIONS_SEEDED, factionsSeeded);
+
         return compoundTag;
     }
 
@@ -1259,6 +1511,27 @@ public class CharacterWorldData extends SavedData {
             }
             if (compoundTag.contains(KEY_FOUNDATION_DATE, Tag.TAG_STRING)) {
                 worldData.foundationDate = compoundTag.getString(KEY_FOUNDATION_DATE);
+            }
+
+            if (compoundTag.contains(KEY_TOTAL_NPC_POPULATION, Tag.TAG_ANY_NUMERIC)) {
+                worldData.totalNpcPopulation = Math.max(0, compoundTag.getInt(KEY_TOTAL_NPC_POPULATION));
+            }
+            if (compoundTag.contains(KEY_NEUTRAL_NPC_COUNT, Tag.TAG_ANY_NUMERIC)) {
+                worldData.neutralNpcCount = Math.max(0, compoundTag.getInt(KEY_NEUTRAL_NPC_COUNT));
+            }
+            if (compoundTag.contains(KEY_FACTIONS_SEEDED, Tag.TAG_BYTE)) {
+                worldData.factionsSeeded = compoundTag.getBoolean(KEY_FACTIONS_SEEDED);
+            }
+            if (compoundTag.contains(KEY_FACTIONS, Tag.TAG_LIST)) {
+                ListTag factionsList = compoundTag.getList(KEY_FACTIONS, Tag.TAG_COMPOUND);
+                for (int i = 0; i < factionsList.size(); i++) {
+                    try {
+                        FactionData fd = FactionData.fromNBT(factionsList.getCompound(i));
+                        worldData.factions.put(fd.getId(), fd);
+                    } catch (Exception e) {
+                        OneManager.LOGGER.error("Failed to load faction from tag", e);
+                    }
+                }
             }
 
             if (compoundTag.contains(KEY_PLAYERS, Tag.TAG_LIST)) {
