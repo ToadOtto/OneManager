@@ -13,9 +13,8 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.UUID;
 
 /**
- * Square framed faction symbol/logo component.
- * Renders uploaded PNG DynamicTexture scaled cleanly into the square frame,
- * or falls back to a stylized color emblem with the faction's initial letter.
+ * Square faction symbol/logo component.
+ * Supports framed mode (My Faction view/edit) and frameless mode (Influence Board: image cropped to size without outer box).
  */
 public class FactionLogoComponent extends BaseComponent {
     private final UUID factionId;
@@ -24,28 +23,40 @@ public class FactionLogoComponent extends BaseComponent {
     private final int factionRgb;
     private final int size;
     private final ResourceLocation overrideTexture;
+    private final boolean showFrame;
 
     public FactionLogoComponent(UUID factionId, String logoHash, String factionName, int factionRgb, int size) {
-        this(factionId, logoHash, factionName, factionRgb, size, null);
+        this(factionId, logoHash, factionName, factionRgb, size, null, true);
+    }
+
+    public FactionLogoComponent(UUID factionId, String logoHash, String factionName, int factionRgb, int size, boolean showFrame) {
+        this(factionId, logoHash, factionName, factionRgb, size, null, showFrame);
     }
 
     public FactionLogoComponent(UUID factionId, String logoHash, String factionName, int factionRgb, int size, ResourceLocation overrideTexture) {
+        this(factionId, logoHash, factionName, factionRgb, size, overrideTexture, true);
+    }
+
+    public FactionLogoComponent(UUID factionId, String logoHash, String factionName, int factionRgb, int size, ResourceLocation overrideTexture, boolean showFrame) {
         this.factionId = factionId;
         this.logoHash = logoHash != null ? logoHash : "";
         this.factionName = factionName != null ? factionName : "?";
         this.factionRgb = factionRgb & 0xFFFFFF;
         this.size = Math.max(16, size);
         this.overrideTexture = overrideTexture;
+        this.showFrame = showFrame;
         this.sizing(Sizing.fixed(this.size), Sizing.fixed(this.size));
     }
 
     @Override
     public void draw(OwoUIDrawContext context, int mouseX, int mouseY, float partialTicks, float delta) {
         FactionColorTheme theme = FactionColorTheme.fromRgb(factionRgb);
-        context.fill(this.x, this.y, this.x + this.size, this.y + this.size, theme.cardBgArgb());
+        if (showFrame) {
+            context.fill(this.x, this.y, this.x + this.size, this.y + this.size, theme.cardBgArgb());
+        }
 
         ResourceLocation tex = overrideTexture != null ? overrideTexture : FactionLogoCache.getTexture(factionId, logoHash);
-        int innerPad = 2;
+        int innerPad = showFrame ? 2 : 0;
         int innerSize = Math.max(4, this.size - innerPad * 2);
 
         if (tex != null) {
@@ -54,10 +65,15 @@ public class FactionLogoComponent extends BaseComponent {
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             context.blit(tex, this.x + innerPad, this.y + innerPad, innerSize, innerSize, 0, 0, 1, 1, 1, 1);
         } else {
-            // Stylized crest fallback
-            int inset = Math.max(3, this.size / 6);
-            context.fill(this.x + inset, this.y + inset, this.x + this.size - inset, this.y + this.size - inset, 0x33000000 | factionRgb);
-            context.renderOutline(this.x + inset, this.y + inset, this.size - inset * 2, this.size - inset * 2, theme.borderSubtleArgb());
+            if (showFrame) {
+                int inset = Math.max(3, this.size / 6);
+                context.fill(this.x + inset, this.y + inset, this.x + this.size - inset, this.y + this.size - inset, 0x33000000 | factionRgb);
+                context.renderOutline(this.x + inset, this.y + inset, this.size - inset * 2, this.size - inset * 2, theme.borderSubtleArgb());
+            } else {
+                // Frameless soft emblem disc/badge without any square outline
+                int pad = Math.max(4, this.size / 7);
+                context.fill(this.x + pad, this.y + pad, this.x + this.size - pad, this.y + this.size - pad, 0x44000000 | factionRgb);
+            }
 
             Font font = Minecraft.getInstance().font;
             if (font != null) {
@@ -67,11 +83,16 @@ public class FactionLogoComponent extends BaseComponent {
                 context.pose().translate(this.x + this.size / 2.0f, this.y + this.size / 2.0f, 0.0f);
                 context.pose().scale(textScale, textScale, 1.0f);
                 int w = font.width(letter);
+                if (!showFrame) {
+                    context.drawString(font, letter, -w / 2 + 1, -font.lineHeight / 2 + 1, 0xCC000000, false);
+                }
                 context.drawString(font, letter, -w / 2, -font.lineHeight / 2, theme.dominantGlowArgb(), false);
                 context.pose().popPose();
             }
         }
 
-        context.renderOutline(this.x, this.y, this.size, this.size, theme.accentArgb());
+        if (showFrame) {
+            context.renderOutline(this.x, this.y, this.size, this.size, theme.accentArgb());
+        }
     }
 }

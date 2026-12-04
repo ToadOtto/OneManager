@@ -6,9 +6,11 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import com.onemanager.client.gui.CharHistoryScreen;
+import com.onemanager.OneManager;
+import com.onemanager.client.gui.UiSoundHelper;
 import com.onemanager.client.gui.faction.FactionColorTheme;
 import io.wispforest.owo.ui.base.BaseComponent;
+import io.wispforest.owo.ui.core.CursorStyle;
 import io.wispforest.owo.ui.core.OwoUIDrawContext;
 import io.wispforest.owo.ui.core.Sizing;
 import net.minecraft.ChatFormatting;
@@ -17,20 +19,25 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Renders the circular influence donut chart with faction-colored arcs, neutral gray arc,
- * percentage labels inside segments (dominant faction glows with its faction color),
- * crisp centered State Brand icon inside the ring, and hover tooltips.
+ * pixelated all-villagers center icon + total resident count, hover tooltips (no numbers on segments),
+ * click-to-inspect on faction arcs, and Pass-3 pop-out spotlight rendering.
  */
 public class InfluenceDonutChartComponent extends BaseComponent {
     private static final List<ClientTooltipComponent> EMPTY_TOOLTIP = Collections.emptyList();
+    public static final ResourceLocation TEXTURE_ALL_VILLAGERS = ResourceLocation.fromNamespaceAndPath(
+            OneManager.MOD_ID, "textures/gui/factions/all_villagers.png"
+    );
 
     public record Segment(
             UUID factionId,
@@ -48,18 +55,30 @@ public class InfluenceDonutChartComponent extends BaseComponent {
     private final List<Segment> segments;
     private final List<ArcSpan> arcs = new ArrayList<>();
     private final int size;
+    private final int totalNpcCount;
+    private final Consumer<UUID> onFactionClick;
     private final float outerRadius;
     private final float innerRadius;
-    private Segment hoveredSegment = null;
 
-    public InfluenceDonutChartComponent(List<Segment> segments, int size) {
+    private Segment hoveredSegment = null;
+    private UUID spotlightFactionId = null;
+    private float spotlightProgress = 0.0f;
+
+    public InfluenceDonutChartComponent(List<Segment> segments, int size, int totalNpcCount, Consumer<UUID> onFactionClick) {
         this.segments = segments != null ? segments : Collections.emptyList();
-        this.size = Math.max(120, size);
-        this.outerRadius = (this.size / 2.0f) - 4.0f;
-        this.innerRadius = this.outerRadius * 0.54f;
+        this.size = Math.max(140, size);
+        this.totalNpcCount = Math.max(0, totalNpcCount);
+        this.onFactionClick = onFactionClick;
+        this.outerRadius = (this.size / 2.0f) - 10.0f;
+        this.innerRadius = this.outerRadius * 0.56f;
         this.sizing(Sizing.fixed(this.size), Sizing.fixed(this.size));
         this.tooltip(EMPTY_TOOLTIP);
         computeArcs();
+    }
+
+    public void setSpotlightState(UUID factionId, float progress) {
+        this.spotlightFactionId = factionId;
+        this.spotlightProgress = Math.max(0.0f, Math.min(1.0f, progress));
     }
 
     private void computeArcs() {
@@ -80,6 +99,20 @@ public class InfluenceDonutChartComponent extends BaseComponent {
             arcs.add(new ArcSpan(s, angle, angle + sweep));
             angle += sweep;
         }
+    }
+
+    /**
+     * Queries which non-neutral faction arc is under the given screen coordinates.
+     * Safe to invoke before super.draw() so the spotlight container can skip Pass 1 on the hovered arc.
+     */
+    public UUID computeHoveredFactionId(int mouseX, int mouseY) {
+        float cx = this.x + this.size / 2.0f;
+        float cy = this.y + this.size / 2.0f;
+        updateHover(mouseX, mouseY, cx, cy);
+        if (hoveredSegment != null && !hoveredSegment.neutral() && hoveredSegment.factionId() != null) {
+            return hoveredSegment.factionId();
+        }
+        return null;
     }
 
     @Override
@@ -115,11 +148,26 @@ public class InfluenceDonutChartComponent extends BaseComponent {
     }
 
     @Override
+    public boolean onMouseDown(double mouseX, double mouseY, int button) {
+        if (button == 0 && onFactionClick != null) {
+            UUID clickedId = computeHoveredFactionId((int) Math.round(this.x + mouseX), (int) Math.round(this.y + mouseY));
+            if (clickedId != null) {
+                UiSoundHelper.playButtonClick();
+                onFactionClick.accept(clickedId);
+                return true;
+            }
+        }
+        return super.onMouseDown(mouseX, mouseY, button);
+    }
+
+    @Override
     public void draw(OwoUIDrawContext context, int mouseX, int mouseY, float partialTicks, float delta) {
         float cx = this.x + this.size / 2.0f;
         float cy = this.y + this.size / 2.0f;
 
         updateHover(mouseX, mouseY, cx, cy);
+        boolean overClickableFaction = hoveredSegment != null && !hoveredSegment.neutral() && hoveredSegment.factionId() != null;
+        this.cursorStyle(overClickableFaction ? CursorStyle.HAND : CursorStyle.POINTER);
 
         Matrix4f mat = context.pose().last().pose();
         RenderSystem.enableBlend();
@@ -130,8 +178,13 @@ public class InfluenceDonutChartComponent extends BaseComponent {
             drawAnnulusArc(mat, cx, cy, innerRadius, outerRadius, -Math.PI / 2.0, Math.PI * 1.5, 0xFF282D38);
         } else {
             for (ArcSpan arc : arcs) {
+                if (spotlightFactionId != null && spotlightProgress > 0.01f
+                        && !arc.segment().neutral()
+                        && spotlightFactionId.equals(arc.segment().factionId())) {
+                    continue;
+                }
                 int argb = 0xFF000000 | (arc.segment().colorRgb() & 0xFFFFFF);
-                if (hoveredSegment == arc.segment()) {
+                if (hoveredSegment == arc.segment() && arc.segment().neutral()) {
                     argb = 0xFF000000 | FactionColorTheme.blendRgb(arc.segment().colorRgb(), 0xFFFFFF, 0.16f);
                 }
                 drawAnnulusArc(mat, cx, cy, innerRadius, outerRadius, arc.startAngle(), arc.endAngle(), argb);
@@ -141,52 +194,82 @@ public class InfluenceDonutChartComponent extends BaseComponent {
             drawAnnulusArc(mat, cx, cy, innerRadius, innerRadius + 1.2f, -Math.PI / 2.0, Math.PI * 1.5, 0xCC0A0C10);
         }
 
-        // Draw crisp centered State Brand icon inside the donut hole (integer 3x scale = 48x48)
-        int brandSize = Math.max(32, ((int) (innerRadius * 1.15f) / 16) * 16);
-        int bx = Math.round(cx - brandSize / 2.0f);
-        int by = Math.round(cy - brandSize / 2.0f);
+        // Draw pixelated all_villagers icon + total resident count inside the donut core
+        int scaleMult = innerRadius >= 52.0f ? 3 : 2;
+        int iconW = 24 * scaleMult;
+        int iconH = 12 * scaleMult;
+        int iconX = Math.round(cx - iconW / 2.0f);
+        int iconY = Math.round(cy - iconH / 2.0f - 9.0f);
+
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        context.blit(CharHistoryScreen.ICON_STATE_BRAND, bx, by, brandSize, brandSize, 0, 0, 16, 16, 16, 16);
+        context.blit(TEXTURE_ALL_VILLAGERS, iconX, iconY, iconW, iconH, 0, 0, 24, 12, 24, 12);
 
-        // Draw percentage numbers inside segments
         Font font = Minecraft.getInstance().font;
         if (font != null) {
-            float midRadius = (innerRadius + outerRadius) / 2.0f;
-            for (ArcSpan arc : arcs) {
-                double sweep = arc.endAngle() - arc.startAngle();
-                if (sweep < Math.toRadians(12.0)) {
-                    continue;
-                }
-                double midAngle = (arc.startAngle() + arc.endAngle()) / 2.0;
-                float tx = cx + (float) (Math.cos(midAngle) * midRadius);
-                float ty = cy + (float) (Math.sin(midAngle) * midRadius);
+            String countStr = String.valueOf(totalNpcCount);
+            float numScale = 1.45f;
+            int textW = font.width(countStr);
+            float drawX = cx - (textW * numScale) / 2.0f;
+            float drawY = iconY + iconH + 5.0f;
 
-                String text = String.valueOf(arc.segment().percent());
-                int textW = font.width(text);
-                int drawX = Math.round(tx - textW / 2.0f);
-                int drawY = Math.round(ty - font.lineHeight / 2.0f);
+            context.pose().pushPose();
+            context.pose().translate(drawX, drawY, 0.0f);
+            context.pose().scale(numScale, numScale, 1.0f);
+            context.drawString(font, countStr, 0, 0, 0xFFFFFFFF, false);
+            context.pose().popPose();
+        }
+    }
 
-                int textColor = arc.segment().dominant()
-                        ? FactionColorTheme.fromRgb(arc.segment().colorRgb()).dominantGlowArgb()
-                        : 0xFFFFFFFF;
-
-                drawOutlinedString(context, font, text, drawX, drawY, textColor);
+    /**
+     * Pass-3 spotlight rendering: draws the highlighted faction's arc expanded radially above the dimmed board.
+     */
+    public void drawSpotlightArc(OwoUIDrawContext context, UUID factionId, float popProgress) {
+        if (factionId == null || popProgress <= 0.01f) return;
+        ArcSpan target = null;
+        for (ArcSpan arc : arcs) {
+            if (!arc.segment().neutral() && factionId.equals(arc.segment().factionId())) {
+                target = arc;
+                break;
             }
         }
+        if (target == null) return;
+
+        float cx = this.x + this.size / 2.0f;
+        float cy = this.y + this.size / 2.0f;
+        float rIn = innerRadius - 2.0f * popProgress;
+        float rOut = outerRadius + 7.0f * popProgress;
+
+        int rgb = target.segment().colorRgb() & 0xFFFFFF;
+        int fillArgb = 0xFF000000 | FactionColorTheme.blendRgb(rgb, 0xFFFFFF, 0.14f * popProgress);
+        int rimArgb = FactionColorTheme.fromRgb(rgb).dominantGlowArgb();
+
+        Matrix4f mat = context.pose().last().pose();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.setShader(GameRenderer::getPositionColorShader);
+
+        drawAnnulusArc(mat, cx, cy, rIn, rOut, target.startAngle(), target.endAngle(), fillArgb);
+        drawAnnulusArc(mat, cx, cy, rOut - 1.8f, rOut, target.startAngle(), target.endAngle(), rimArgb);
+        drawAnnulusArc(mat, cx, cy, rIn, rIn + 1.4f, target.startAngle(), target.endAngle(), 0xEE0A0C10);
     }
 
     private void updateHover(int mouseX, int mouseY, float cx, float cy) {
         float dx = mouseX - cx;
         float dy = mouseY - cy;
         float dist = (float) Math.hypot(dx, dy);
-        if (dist < innerRadius || dist > outerRadius || arcs.isEmpty()) {
+        float activeOuter = (spotlightFactionId != null && spotlightProgress > 0.01f)
+                ? outerRadius + 7.0f * spotlightProgress
+                : outerRadius;
+        float activeInner = (spotlightFactionId != null && spotlightProgress > 0.01f)
+                ? innerRadius - 2.0f * spotlightProgress
+                : innerRadius;
+        if (dist < activeInner || dist > activeOuter || arcs.isEmpty()) {
             hoveredSegment = null;
             return;
         }
         double angle = Math.atan2(dy, dx);
-        // Normalize angle into [-PI/2, 3*PI/2)
         while (angle < -Math.PI / 2.0) angle += Math.PI * 2.0;
         while (angle >= Math.PI * 1.5) angle -= Math.PI * 2.0;
 
@@ -197,14 +280,6 @@ public class InfluenceDonutChartComponent extends BaseComponent {
                 break;
             }
         }
-    }
-
-    private static void drawOutlinedString(OwoUIDrawContext context, Font font, String text, int x, int y, int color) {
-        context.drawString(font, text, x - 1, y, 0xFF000000, false);
-        context.drawString(font, text, x + 1, y, 0xFF000000, false);
-        context.drawString(font, text, x, y - 1, 0xFF000000, false);
-        context.drawString(font, text, x, y + 1, 0xFF000000, false);
-        context.drawString(font, text, x, y, color, false);
     }
 
     private static void drawAnnulusArc(Matrix4f mat, float cx, float cy, float rIn, float rOut, double startAngle, double endAngle, int argb) {
