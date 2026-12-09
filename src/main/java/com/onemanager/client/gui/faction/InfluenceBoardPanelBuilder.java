@@ -416,6 +416,7 @@ public final class InfluenceBoardPanelBuilder {
                 g.setSkipNormalDraw(spotlightActive && lastSpotlightFactionId.equals(g.factionId));
             }
             super.draw(context, mouseX, mouseY, partialTicks, delta);
+            context.flush();
             for (FactionSpotlightGroup g : cornerGroups) {
                 g.setSkipNormalDraw(false);
             }
@@ -424,6 +425,7 @@ public final class InfluenceBoardPanelBuilder {
             if (spotlightActive) {
                 int alpha = Math.round(dimProgress * 130.0f);
                 context.fill(this.x, this.y, this.x + this.width, this.y + this.height, (alpha << 24));
+                context.flush();
 
                 if (isVisibleInScroll(donutChart)) {
                     donutChart.drawSpotlightArc(context, lastSpotlightFactionId, dimProgress);
@@ -434,6 +436,7 @@ public final class InfluenceBoardPanelBuilder {
                         break;
                     }
                 }
+                context.flush();
             }
         }
     }

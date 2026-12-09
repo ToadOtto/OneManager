@@ -175,6 +175,26 @@ public final class FactionManager {
                 "", "", 0xE88B1A, true, "", FactionBannerData.empty(), 1, baseTime + 3
         );
 
+        mages.setFoundedDay(1);
+        mages.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.MONEY_INCOME, 250, "Сбор подати с жителей (10 чел.)", "День 1 • 12:40", 10L));
+        mages.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.NPC_RECRUIT, 2, "Завербованы новые жители: 2 чел.", "День 1 • 12:15", 8L));
+        mages.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.NPC_LOSS, -1, "Потерян житель: -1 чел.", "День 1 • 11:30", 5L));
+        mages.refreshPublicHistorySnapshot(10L);
+
+        knights.setFoundedDay(1);
+        knights.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.MONEY_INCOME, 125, "Сбор подати с жителей (5 чел.)", "День 1 • 12:40", 10L));
+        knights.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.NPC_RECRUIT, 1, "Завербован новый житель: 1 чел.", "День 1 • 12:00", 6L));
+        knights.refreshPublicHistorySnapshot(10L);
+
+        merchants.setFoundedDay(1);
+        merchants.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.MONEY_INCOME, 60, "Торговый сбор с жителей (2 чел.)", "День 1 • 12:40", 10L));
+        merchants.refreshPublicHistorySnapshot(10L);
+
+        forest.setFoundedDay(1);
+        forest.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.MONEY_INCOME, 25, "Лесной оброк (1 чел.)", "День 1 • 12:40", 10L));
+        forest.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.NPC_LOSS, -1, "Житель покинул клан: -1 чел.", "День 1 • 11:45", 4L));
+        forest.refreshPublicHistorySnapshot(10L);
+
         worldData.putSeededFaction(mages);
         worldData.putSeededFaction(knights);
         worldData.putSeededFaction(merchants);

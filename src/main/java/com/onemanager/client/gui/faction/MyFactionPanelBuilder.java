@@ -6,11 +6,13 @@ import com.onemanager.client.gui.components.FactionBannerComponent;
 import com.onemanager.client.gui.components.FactionColorPickerOverlay;
 import com.onemanager.client.gui.components.FactionLogoComponent;
 import com.onemanager.client.gui.components.MultiLineEditBoxComponent;
+import com.onemanager.client.gui.components.PlayerAvatarComponent;
 import com.onemanager.client.gui.components.ScaledLabelComponent;
 import com.onemanager.data.CharacterWorldData;
 import com.onemanager.data.PlayerCharacterData;
 import com.onemanager.faction.FactionBannerData;
 import com.onemanager.faction.FactionData;
+import com.onemanager.faction.FactionHistoryEntry;
 import com.onemanager.faction.FactionManager;
 import com.onemanager.network.NetworkHandler;
 import com.onemanager.network.UpdateFactionC2SPacket;
@@ -31,11 +33,13 @@ import io.wispforest.owo.ui.core.Surface;
 import io.wispforest.owo.ui.core.VerticalAlignment;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BannerItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -43,15 +47,32 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
- * Builds the "Моя Фракция" view and edit modes (plus read-only inspection when opened from Influence Board).
- * All outlines and panel tones adapt to the faction's color.
+ * Builds the Faction Overview ("Моя Фракция" & board inspection), History, Progress, and Edit ("Управление фракцией") views.
+ * Overview matches assets/factions/overview_schematic.jpg; open/closed status is shown only inside Edit Mode.
  */
 public final class MyFactionPanelBuilder {
-    private static final int CONTENT_WRAP_WIDTH = 440;
+
+    public enum OverviewSubTab {
+        OVERVIEW("Обзор"),
+        HISTORY("История"),
+        PROGRESS("Прогресс");
+
+        private final String title;
+
+        OverviewSubTab(String title) {
+            this.title = title;
+        }
+
+        public String getTitle() {
+            return title;
+        }
+    }
 
     private MyFactionPanelBuilder() {}
 
     public interface HostCallbacks {
+        OverviewSubTab getOverviewSubTab();
+        void setOverviewSubTab(OverviewSubTab tab);
         void startEditing(FactionData faction);
         void cancelEditing();
         void requestRebuild();
@@ -93,209 +114,519 @@ public final class MyFactionPanelBuilder {
         int activeRgb = editing ? editDraft.colorRgb : faction.getColorRgb();
         FactionColorTheme theme = FactionColorTheme.fromRgb(activeRgb);
 
-        FlowLayout themedWrapper = Containers.verticalFlow(Sizing.fill(100), Sizing.fill(100));
-        themedWrapper.surface(Surface.flat(theme.panelBgArgb()).and(Surface.outline(theme.accentArgb())));
-        themedWrapper.padding(Insets.of(8));
-        themedWrapper.gap(6);
+        OverviewSubTab activeSubTab = (!editing && host != null && host.getOverviewSubTab() != null)
+                ? host.getOverviewSubTab()
+                : OverviewSubTab.OVERVIEW;
+
+        // History sub-tab uses strictly neutral base dark UI (no faction tint)
+        boolean neutralUi = !editing && activeSubTab == OverviewSubTab.HISTORY;
+
+        FlowLayout wrapper = Containers.verticalFlow(Sizing.fill(100), Sizing.fill(100));
+        if (neutralUi) {
+            wrapper.surface(Surface.flat(0xFF11141A).and(Surface.outline(0xFF2A303C)));
+        } else {
+            wrapper.surface(Surface.flat(theme.panelBgArgb()).and(Surface.outline(theme.accentArgb())));
+        }
+        wrapper.padding(Insets.of(8));
+        wrapper.gap(6);
 
         if (editing) {
-            buildEditMode(themedWrapper, faction, editDraft, theme, scrollbar, host);
+            buildEditMode(wrapper, faction, editDraft, theme, scrollbar, host);
         } else {
-            buildViewMode(themedWrapper, worldData, faction, isMyFaction, isInspectingFromBoard, theme, scrollbar, host);
+            buildSchematicView(wrapper, worldData, faction, isMyFaction, isInspectingFromBoard, activeSubTab, neutralUi, theme, scrollbar, host);
         }
 
-        return themedWrapper;
+        return wrapper;
     }
 
     // =========================================================================
-    // VIEW MODE
+    // SCHEMATIC VIEW (HEADER + SUB-TABS + OVERVIEW / HISTORY / PROGRESS + FOOTER)
     // =========================================================================
 
-    private static void buildViewMode(
+    private static void buildSchematicView(
             FlowLayout root,
             CharacterWorldData worldData,
             FactionData faction,
             boolean isMyFaction,
             boolean isInspectingFromBoard,
+            OverviewSubTab activeSubTab,
+            boolean neutralUi,
             FactionColorTheme theme,
             ScrollContainer.Scrollbar scrollbar,
             HostCallbacks host
     ) {
-        // Top action bar
-        FlowLayout topBar = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
-        topBar.verticalAlignment(VerticalAlignment.CENTER);
+        int headerBg = neutralUi ? 0xFF161A22 : theme.cardBgArgb();
+        int headerBorder = neutralUi ? 0xFF2E3543 : theme.accentArgb();
 
+        // 1. Header bar: [Back if inspecting] --- [Logo] Фракция: <Name> [Banner] --- [Color Swatch]
+        FlowLayout headerBar = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(38));
+        headerBar.surface(Surface.flat(headerBg).and(Surface.outline(headerBorder)));
+        headerBar.padding(Insets.horizontal(8));
+        headerBar.verticalAlignment(VerticalAlignment.CENTER);
+
+        FlowLayout leftSlot = Containers.horizontalFlow(Sizing.fixed(86), Sizing.fill(100));
+        leftSlot.verticalAlignment(VerticalAlignment.CENTER);
         if (isInspectingFromBoard) {
-            topBar.child(createButton(
-                    "← Назад к Доске Влияния", 160, 20,
-                    theme.cardBgArgb(), theme.cardHoverArgb(), theme.accentArgb(),
+            leftSlot.child(createButton(
+                    "← Назад", 76, 20,
+                    neutralUi ? 0xFF1E232E : theme.panelBgArgb(),
+                    neutralUi ? 0xFF282F3D : theme.cardHoverArgb(),
+                    headerBorder,
                     host::backToInfluenceBoard
             ));
-        } else {
-            topBar.child(Components.label(
-                    Component.literal("Обзор фракции").withStyle(ChatFormatting.GRAY)
-            ));
         }
+        headerBar.child(leftSlot);
 
-        topBar.child(Components.spacer());
+        headerBar.child(Components.spacer());
 
-        if (isMyFaction) {
-            topBar.child(createButton(
-                    "Редактировать", 110, 20,
-                    theme.cardBgArgb(), theme.cardHoverArgb(), theme.accentArgb(),
-                    () -> host.startEditing(faction)
-            ));
-        } else {
-            topBar.child(Components.label(
-                    Component.literal("Только просмотр").withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC)
-            ));
-        }
-        root.child(topBar);
-        root.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofArgb(theme.borderSubtleArgb())));
-
-        // Scrollable content
-        FlowLayout scrollContent = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
-        scrollContent.horizontalAlignment(HorizontalAlignment.CENTER);
-        scrollContent.gap(8);
-        scrollContent.padding(Insets.of(4, 8, 6, 6));
-
-        // 1. Identity visual strip: [Logo 64x64] [Banner 32x64] [Color square 20x20]
-        FlowLayout visualStrip = Containers.horizontalFlow(Sizing.content(), Sizing.content());
-        visualStrip.verticalAlignment(VerticalAlignment.CENTER);
-        visualStrip.horizontalAlignment(HorizontalAlignment.CENTER);
-        visualStrip.gap(12);
-        visualStrip.margins(Insets.top(4));
+        // Center faction identity: Logo + Title + 2D Banner
+        FlowLayout centerIdentity = Containers.horizontalFlow(Sizing.content(), Sizing.fill(100));
+        centerIdentity.verticalAlignment(VerticalAlignment.CENTER);
+        centerIdentity.gap(10);
 
         FactionLogoComponent logoComp = new FactionLogoComponent(
-                faction.getId(), faction.getLogoHash(), faction.getName(), faction.getColorRgb(), 64
+                faction.getId(), faction.getLogoHash(), faction.getName(), faction.getColorRgb(), 30, false
         );
-        logoComp.tooltip(Component.literal("Символ фракции"));
-        visualStrip.child(logoComp);
+        centerIdentity.child(logoComp);
+
+        String titleText = "Фракция: " + faction.getName();
+        ScaledLabelComponent headerName = new ScaledLabelComponent(
+                Component.literal(titleText),
+                1.25f,
+                0xFFFFFFFF,
+                false
+        );
+        int estW = Math.min(340, Math.max(120, Math.round(Minecraft.getInstance().font.width(titleText) * 1.25f) + 4));
+        headerName.sizing(Sizing.fixed(estW), Sizing.fixed(13));
+        centerIdentity.child(headerName);
 
         FactionBannerComponent bannerComp = new FactionBannerComponent(
-                faction.getBanner(), faction.getColorRgb(), 32, 64
+                faction.getBanner(), faction.getColorRgb(), 18, 34
         );
-        visualStrip.child(bannerComp);
+        centerIdentity.child(bannerComp);
 
-        // Small color square on the right of the banner
-        FlowLayout colorBox = Containers.horizontalFlow(Sizing.fixed(22), Sizing.fixed(22));
-        colorBox.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+        headerBar.child(centerIdentity);
+        headerBar.child(Components.spacer());
+
+        FlowLayout rightSlot = Containers.horizontalFlow(Sizing.fixed(86), Sizing.fill(100));
+        rightSlot.horizontalAlignment(HorizontalAlignment.RIGHT);
+        rightSlot.verticalAlignment(VerticalAlignment.CENTER);
+        FlowLayout colorBox = Containers.horizontalFlow(Sizing.fixed(16), Sizing.fixed(16));
         colorBox.surface(Surface.flat(0xFF000000 | faction.getColorRgb()).and(Surface.outline(0xFFFFFFFF)));
         colorBox.tooltip(Component.literal("Цвет фракции: " + FactionColorTheme.formatHex(faction.getColorRgb())));
-        visualStrip.child(colorBox);
+        rightSlot.child(colorBox);
+        headerBar.child(rightSlot);
 
-        scrollContent.child(visualStrip);
+        root.child(headerBar);
 
-        // 2. Large centered faction name (NO BOLD!)
-        ScaledLabelComponent bigName = new ScaledLabelComponent(
-                Component.literal(faction.getName()),
-                1.6f,
-                0xFFFFFFFF,
-                true
-        );
-        bigName.sizing(Sizing.fill(100), Sizing.fixed(16));
-        bigName.margins(Insets.top(4));
-        scrollContent.child(bigName);
+        // 2. Sub-tabs row: Обзор | История | Прогресс
+        FlowLayout subTabsRow = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
+        subTabsRow.verticalAlignment(VerticalAlignment.CENTER);
+        subTabsRow.gap(6);
 
-        // 3. Smaller italic gray subtitle
-        if (!faction.getSubtitle().isEmpty()) {
-            ScaledLabelComponent subLbl = new ScaledLabelComponent(
-                    Component.literal(faction.getSubtitle()).withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC),
-                    0.95f,
-                    0xFF9EA6B4,
-                    true
-            );
-            subLbl.sizing(Sizing.fill(100), Sizing.fixed(10));
-            scrollContent.child(subLbl);
+        for (OverviewSubTab tab : OverviewSubTab.values()) {
+            boolean isActive = (tab == activeSubTab);
+            int bg = isActive
+                    ? (neutralUi ? 0xFF282F3D : theme.cardHoverArgb())
+                    : (neutralUi ? 0xFF151922 : theme.panelBgArgb());
+            int hover = neutralUi ? 0xFF232936 : theme.cardBgArgb();
+            int border = isActive
+                    ? (neutralUi ? 0xFF4F5A70 : theme.accentArgb())
+                    : (neutralUi ? 0xFF262C38 : theme.borderSubtleArgb());
+
+            FlowLayout tabBtn = Containers.horizontalFlow(Sizing.fixed(104), Sizing.fixed(20));
+            tabBtn.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+            tabBtn.surface(Surface.flat(bg).and(Surface.outline(border)));
+            tabBtn.cursorStyle(CursorStyle.HAND);
+            tabBtn.child(Components.label(
+                    Component.literal(tab.getTitle()).withStyle(isActive ? ChatFormatting.WHITE : ChatFormatting.GRAY)
+            ));
+
+            tabBtn.mouseEnter().subscribe(() -> {
+                if (!isActive) tabBtn.surface(Surface.flat(hover).and(Surface.outline(border)));
+            });
+            tabBtn.mouseLeave().subscribe(() -> {
+                if (!isActive) tabBtn.surface(Surface.flat(bg).and(Surface.outline(border)));
+            });
+            tabBtn.mouseDown().subscribe((mx, my, b) -> {
+                if (b == 0 && host != null) {
+                    UiSoundHelper.playButtonClick();
+                    host.setOverviewSubTab(tab);
+                    return true;
+                }
+                return false;
+            });
+            subTabsRow.child(tabBtn);
         }
+        root.child(subTabsRow);
 
-        // 4. Info Cards (faction-colored borders)
-        FlowLayout cardsCol = Containers.verticalFlow(Sizing.fill(92), Sizing.content());
-        cardsCol.gap(6);
-        cardsCol.margins(Insets.top(4));
-
-        // Races
-        String racesText = faction.getRaces().isEmpty() ? "Любые / не указаны" : faction.getRaces();
-        cardsCol.child(createInfoBlock("Расы", racesText, ChatFormatting.WHITE, theme));
-
-        // Description
-        String descText = faction.getDescription().isEmpty() ? "Описание пока не заполнено." : faction.getDescription();
-        cardsCol.child(createInfoBlock("Описание", descText, faction.getDescription().isEmpty() ? ChatFormatting.DARK_GRAY : ChatFormatting.WHITE, theme));
-
-        // Residence & Address
-        FlowLayout resBlock = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
-        resBlock.surface(Surface.flat(theme.cardBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
-        resBlock.padding(Insets.of(8));
-        resBlock.gap(3);
-        resBlock.child(Components.label(Component.literal("Резиденция").withStyle(ChatFormatting.GRAY)));
-        String resName = faction.getResidence().isEmpty() ? "Не установлена" : faction.getResidence();
-        String resAddr = faction.getResidenceAddress().isEmpty() ? "Адрес не указан" : faction.getResidenceAddress();
-        LabelComponent resLbl = Components.label(
-                Component.literal(resName).withStyle(faction.getResidence().isEmpty() ? ChatFormatting.DARK_GRAY : ChatFormatting.WHITE)
-        );
-        resLbl.maxWidth(CONTENT_WRAP_WIDTH);
-        resBlock.child(resLbl);
-        LabelComponent addrLbl = Components.label(
-                Component.literal("Адрес: " + resAddr).withStyle(faction.getResidenceAddress().isEmpty() ? ChatFormatting.DARK_GRAY : ChatFormatting.GRAY)
-        );
-        addrLbl.maxWidth(CONTENT_WRAP_WIDTH);
-        resBlock.child(addrLbl);
-        cardsCol.child(resBlock);
-
-        // Open for joining status
-        FlowLayout recruitBlock = Containers.horizontalFlow(Sizing.fill(100), Sizing.content());
-        recruitBlock.surface(Surface.flat(theme.cardBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
-        recruitBlock.padding(Insets.of(8));
-        recruitBlock.verticalAlignment(VerticalAlignment.CENTER);
-        recruitBlock.gap(6);
-        recruitBlock.child(Components.label(Component.literal("Принимает новых людей:").withStyle(ChatFormatting.GRAY)));
-        boolean open = faction.isOpenForJoining();
-        recruitBlock.child(Components.label(
-                Component.literal(open ? "Да (открытая фракция)" : "Нет (закрытая фракция)")
-                        .withStyle(open ? ChatFormatting.GREEN : ChatFormatting.RED)
-        ));
-        cardsCol.child(recruitBlock);
-
-        // Influence & Players summary
-        int infPct = FactionManager.getInfluencePercent(worldData, faction);
-        List<PlayerCharacterData> members = FactionManager.getFactionMembers(worldData, faction.getId());
-        StringBuilder memberNames = new StringBuilder();
-        for (int i = 0; i < members.size(); i++) {
-            PlayerCharacterData m = members.get(i);
-            String mName = m.hasActiveCharacter() && !m.getActiveCharacter().getName().isEmpty()
-                    ? m.getActiveCharacter().getName() + " [" + m.getLastKnownPlayerName() + "]"
-                    : m.getLastKnownPlayerName();
-            if (i > 0) memberNames.append(", ");
-            memberNames.append(mName);
+        // 3. Body area
+        FlowLayout body = Containers.verticalFlow(Sizing.fill(100), Sizing.expand());
+        switch (activeSubTab) {
+            case OVERVIEW -> buildOverviewTab(body, worldData, faction, theme, scrollbar);
+            case HISTORY -> buildHistoryTab(body, worldData, faction, isMyFaction, scrollbar);
+            case PROGRESS -> buildProgressTab(body, theme);
         }
-        String statsSummary = "Влияние: " + infPct + "% (" + faction.getRecruitedNpcCount() + " завербованных жителей)\n"
-                + "Участники (" + members.size() + "): " + (members.isEmpty() ? "нет игроков" : memberNames.toString());
-        cardsCol.child(createInfoBlock("Статус и участники", statsSummary, ChatFormatting.WHITE, theme));
+        root.child(body);
 
-        scrollContent.child(cardsCol);
+        // 4. Bottom Action Panel (only for faction members)
+        if (isMyFaction) {
+            FlowLayout footerBar = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(26));
+            footerBar.surface(Surface.flat(neutralUi ? 0xFF151922 : theme.cardBgArgb())
+                    .and(Surface.outline(neutralUi ? 0xFF282E3A : theme.borderSubtleArgb())));
+            footerBar.padding(Insets.horizontal(8));
+            footerBar.verticalAlignment(VerticalAlignment.CENTER);
 
-        ScrollContainer<FlowLayout> scroll = Containers.verticalScroll(Sizing.fill(100), Sizing.expand(), scrollContent);
-        if (scrollbar != null) {
-            scroll.scrollbar(scrollbar);
+            footerBar.child(createButton(
+                    "[ Управление фракцией ]", 172, 18,
+                    neutralUi ? 0xFF1F2531 : theme.panelBgArgb(),
+                    neutralUi ? 0xFF2B3342 : theme.cardHoverArgb(),
+                    neutralUi ? 0xFF47536A : theme.accentArgb(),
+                    () -> host.startEditing(faction)
+            ));
+            root.child(footerBar);
         }
-        scroll.scrollbarThiccness(4);
-        root.child(scroll);
-    }
-
-    private static FlowLayout createInfoBlock(String title, String body, ChatFormatting bodyColor, FactionColorTheme theme) {
-        FlowLayout block = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
-        block.surface(Surface.flat(theme.cardBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
-        block.padding(Insets.of(8));
-        block.gap(3);
-        block.child(Components.label(Component.literal(title).withStyle(ChatFormatting.GRAY)));
-        LabelComponent lbl = Components.label(Component.literal(body).withStyle(bodyColor));
-        lbl.maxWidth(CONTENT_WRAP_WIDTH);
-        block.child(lbl);
-        return block;
     }
 
     // =========================================================================
-    // EDIT MODE
+    // SUB-TAB 1: OVERVIEW (3-COLUMN SCHEMATIC LAYOUT)
+    // =========================================================================
+
+    private static void buildOverviewTab(
+            FlowLayout parent,
+            CharacterWorldData worldData,
+            FactionData faction,
+            FactionColorTheme theme,
+            ScrollContainer.Scrollbar scrollbar
+    ) {
+        FlowLayout columns = Containers.horizontalFlow(Sizing.fill(100), Sizing.fill(100));
+        columns.gap(6);
+
+        // --- LEFT COLUMN: Идентификация фракции ---
+        FlowLayout leftCol = Containers.verticalFlow(Sizing.fixed(172), Sizing.fill(100));
+        leftCol.surface(Surface.flat(theme.cardBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
+        leftCol.padding(Insets.of(8));
+        leftCol.gap(6);
+
+        leftCol.child(Components.label(Component.literal("ИДЕНТИФИКАЦИЯ").withStyle(ChatFormatting.GRAY)));
+        leftCol.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofArgb(theme.borderSubtleArgb())));
+
+        FlowLayout idFields = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
+        idFields.gap(6);
+        addIdField(idFields, "НАЗВАНИЕ:", faction.getName(), ChatFormatting.WHITE, false, 152);
+        String subtitle = faction.getSubtitle().isEmpty() ? "Не указан" : "«" + faction.getSubtitle() + "»";
+        addIdField(idFields, "ДЕВИЗ:", subtitle, faction.getSubtitle().isEmpty() ? ChatFormatting.DARK_GRAY : ChatFormatting.GRAY, !faction.getSubtitle().isEmpty(), 152);
+        String races = faction.getRaces().isEmpty() ? "Любые" : faction.getRaces();
+        addIdField(idFields, "РАСА:", races, ChatFormatting.WHITE, false, 152);
+        leftCol.child(idFields);
+
+        leftCol.child(Components.spacer());
+        leftCol.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofArgb(theme.borderSubtleArgb())));
+
+        FlowLayout idFooter = Containers.horizontalFlow(Sizing.fill(100), Sizing.content());
+        idFooter.padding(Insets.top(2));
+
+        FlowLayout foundedCol = Containers.verticalFlow(Sizing.expand(), Sizing.content());
+        foundedCol.child(Components.label(Component.literal("ОСНОВАНА:").withStyle(ChatFormatting.GRAY)));
+        foundedCol.child(Components.label(Component.literal("День " + faction.getFoundedDay()).withStyle(ChatFormatting.WHITE)));
+        idFooter.child(foundedCol);
+
+        int pct = FactionManager.getInfluencePercent(worldData, faction);
+        FlowLayout infCol = Containers.verticalFlow(Sizing.content(), Sizing.content());
+        infCol.horizontalAlignment(HorizontalAlignment.RIGHT);
+        infCol.child(Components.label(Component.literal("ВЛИЯНИЕ:").withStyle(ChatFormatting.GRAY)));
+        infCol.child(Components.label(Component.literal(pct + "%").withColor(theme.dominantGlowArgb())));
+        idFooter.child(infCol);
+
+        leftCol.child(idFooter);
+        columns.child(leftCol);
+
+        // --- MIDDLE COLUMN: Описание (top) + Резиденция (bottom) ---
+        FlowLayout midCol = Containers.verticalFlow(Sizing.expand(), Sizing.fill(100));
+        midCol.gap(6);
+
+        // Top: Описание
+        FlowLayout descCard = Containers.verticalFlow(Sizing.fill(100), Sizing.expand());
+        descCard.surface(Surface.flat(theme.cardBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
+        descCard.padding(Insets.of(8));
+        descCard.gap(4);
+        descCard.child(Components.label(Component.literal("ОПИСАНИЕ").withStyle(ChatFormatting.GRAY)));
+        descCard.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofArgb(theme.borderSubtleArgb())));
+
+        FlowLayout descBody = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
+        String descText = faction.getDescription().isEmpty() ? "Описание пока не заполнено." : faction.getDescription();
+        LabelComponent descLbl = Components.label(
+                Component.literal(descText).withStyle(faction.getDescription().isEmpty() ? ChatFormatting.DARK_GRAY : ChatFormatting.WHITE)
+        );
+        descLbl.maxWidth(240);
+        descBody.child(descLbl);
+
+        ScrollContainer<FlowLayout> descScroll = Containers.verticalScroll(Sizing.fill(100), Sizing.expand(), descBody);
+        if (scrollbar != null) descScroll.scrollbar(scrollbar);
+        descScroll.scrollbarThiccness(4);
+        descCard.child(descScroll);
+        midCol.child(descCard);
+
+        // Bottom: Резиденция
+        FlowLayout resCard = Containers.verticalFlow(Sizing.fill(100), Sizing.fixed(76));
+        resCard.surface(Surface.flat(theme.cardBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
+        resCard.padding(Insets.of(8));
+        resCard.gap(4);
+        resCard.child(Components.label(Component.literal("РЕЗИДЕНЦИЯ").withStyle(ChatFormatting.GRAY)));
+        resCard.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofArgb(theme.borderSubtleArgb())));
+
+        FlowLayout resRow = Containers.horizontalFlow(Sizing.fill(100), Sizing.expand());
+        resRow.verticalAlignment(VerticalAlignment.CENTER);
+        resRow.gap(8);
+
+        ItemComponent towerIcon = Components.item(new ItemStack(Items.STONE_BRICKS));
+        towerIcon.sizing(Sizing.fixed(22), Sizing.fixed(22));
+        resRow.child(towerIcon);
+
+        FlowLayout resTextCol = Containers.verticalFlow(Sizing.expand(), Sizing.content());
+        resTextCol.gap(2);
+        String resName = faction.getResidence().isEmpty() ? "Не установлена" : faction.getResidence();
+        String resAddr = faction.getResidenceAddress().isEmpty() ? "Координаты не указаны" : faction.getResidenceAddress();
+        LabelComponent resLbl = Components.label(
+                Component.literal(resName).withStyle(faction.getResidence().isEmpty() ? ChatFormatting.DARK_GRAY : ChatFormatting.WHITE)
+        );
+        resLbl.maxWidth(205);
+        resTextCol.child(resLbl);
+
+        LabelComponent addrLbl = Components.label(
+                Component.literal(resAddr).withStyle(faction.getResidenceAddress().isEmpty() ? ChatFormatting.DARK_GRAY : ChatFormatting.GRAY)
+        );
+        addrLbl.maxWidth(205);
+        resTextCol.child(addrLbl);
+        resRow.child(resTextCol);
+
+        resCard.child(resRow);
+        midCol.child(resCard);
+        columns.child(midCol);
+
+        // --- RIGHT COLUMN: Участники (N) ---
+        List<PlayerCharacterData> members = FactionManager.getFactionMembers(worldData, faction.getId());
+        FlowLayout rightCol = Containers.verticalFlow(Sizing.fixed(186), Sizing.fill(100));
+        rightCol.surface(Surface.flat(theme.cardBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
+        rightCol.padding(Insets.of(8));
+        rightCol.gap(4);
+
+        rightCol.child(Components.label(Component.literal("УЧАСТНИКИ (" + members.size() + ")").withStyle(ChatFormatting.GRAY)));
+        rightCol.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofArgb(theme.borderSubtleArgb())));
+
+        FlowLayout membersList = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
+        membersList.gap(4);
+        ClientPacketListener conn = Minecraft.getInstance().getConnection();
+
+        if (members.isEmpty()) {
+            LabelComponent noMem = Components.label(Component.literal("Нет активных участников").withStyle(ChatFormatting.DARK_GRAY));
+            noMem.maxWidth(164);
+            membersList.child(noMem);
+        } else {
+            for (PlayerCharacterData m : members) {
+                boolean online = conn != null && m.getPlayerUuid() != null && conn.getPlayerInfo(m.getPlayerUuid()) != null;
+                String charName = (m.hasActiveCharacter() && !m.getActiveCharacter().getName().isEmpty())
+                        ? m.getActiveCharacter().getName()
+                        : m.getLastKnownPlayerName();
+
+                FlowLayout row = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(28));
+                row.surface(Surface.flat(theme.panelBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
+                row.padding(Insets.horizontal(5));
+                row.verticalAlignment(VerticalAlignment.CENTER);
+                row.gap(6);
+
+                row.child(new PlayerAvatarComponent(m.getPlayerUuid(), 18));
+
+                FlowLayout info = Containers.verticalFlow(Sizing.expand(), Sizing.content());
+                LabelComponent nLbl = Components.label(Component.literal(charName).withStyle(ChatFormatting.WHITE));
+                nLbl.maxWidth(134);
+                info.child(nLbl);
+                info.child(Components.label(
+                        Component.literal(online ? "[В сети]" : "[Офлайн]")
+                                .withStyle(online ? ChatFormatting.GREEN : ChatFormatting.DARK_GRAY)
+                ));
+                row.child(info);
+                membersList.child(row);
+            }
+        }
+
+        ScrollContainer<FlowLayout> memScroll = Containers.verticalScroll(Sizing.fill(100), Sizing.expand(), membersList);
+        if (scrollbar != null) memScroll.scrollbar(scrollbar);
+        memScroll.scrollbarThiccness(4);
+        rightCol.child(memScroll);
+
+        rightCol.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofArgb(theme.borderSubtleArgb())));
+        rightCol.child(Components.label(
+                Component.literal("Завербовано НПС: " + faction.getRecruitedNpcCount()).withStyle(ChatFormatting.GRAY)
+        ));
+
+        columns.child(rightCol);
+        parent.child(columns);
+    }
+
+    private static void addIdField(FlowLayout parent, String label, String value, ChatFormatting color, boolean italic, int maxWidth) {
+        FlowLayout group = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
+        group.gap(1);
+        group.child(Components.label(Component.literal(label).withStyle(ChatFormatting.GRAY)));
+        Component comp = italic
+                ? Component.literal(value).withStyle(color, ChatFormatting.ITALIC)
+                : Component.literal(value).withStyle(color);
+        LabelComponent valLbl = Components.label(comp);
+        valLbl.maxWidth(maxWidth);
+        group.child(valLbl);
+        parent.child(group);
+    }
+
+    // =========================================================================
+    // SUB-TAB 2: HISTORY (NEUTRAL BASE + GREEN/RED GAIN/LOSS + 2 SUMMARY BOXES)
+    // =========================================================================
+
+    private static void buildHistoryTab(
+            FlowLayout parent,
+            CharacterWorldData worldData,
+            FactionData faction,
+            boolean isMyFaction,
+            ScrollContainer.Scrollbar scrollbar
+    ) {
+        long nowTick = worldData != null ? worldData.getTotalElapsedTicks() : 0L;
+        List<FactionHistoryEntry> entries = isMyFaction
+                ? faction.getRecentLiveHistory(nowTick)
+                : faction.getPublicHistorySnapshot();
+        FactionHistoryEntry.HistorySummary summary = FactionHistoryEntry.computeSummary(entries);
+
+        FlowLayout mainRow = Containers.horizontalFlow(Sizing.fill(100), Sizing.fill(100));
+        mainRow.gap(10);
+
+        // Left: Scrollable Log
+        FlowLayout logPanel = Containers.verticalFlow(Sizing.expand(), Sizing.fill(100));
+        logPanel.surface(Surface.flat(0xFF151922).and(Surface.outline(0xFF282E3A)));
+        logPanel.padding(Insets.of(8));
+        logPanel.gap(6);
+
+        FlowLayout logHeader = Containers.horizontalFlow(Sizing.fill(100), Sizing.content());
+        logHeader.verticalAlignment(VerticalAlignment.CENTER);
+        logHeader.child(Components.label(Component.literal("История за день (2ч 20м)").withStyle(ChatFormatting.WHITE)));
+        logHeader.child(Components.spacer());
+        logHeader.child(Components.label(
+                Component.literal(isMyFaction ? "В реальном времени" : "Обновляется раз в 2ч 20м")
+                        .withStyle(ChatFormatting.DARK_GRAY)
+        ));
+        logPanel.child(logHeader);
+        logPanel.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofRgb(0xFF262C38)));
+
+        FlowLayout listCol = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
+        listCol.gap(4);
+
+        if (entries.isEmpty()) {
+            LabelComponent emptyLbl = Components.label(
+                    Component.literal("За последний игровой день записей дохода или вербовок пока нет.").withStyle(ChatFormatting.DARK_GRAY)
+            );
+            emptyLbl.maxWidth(420);
+            listCol.child(emptyLbl);
+        } else {
+            for (FactionHistoryEntry entry : entries) {
+                boolean positive = entry.delta() >= 0;
+                int rowBg = positive ? 0xFF131D19 : 0xFF1E1417;
+                int rowBorder = positive ? 0xFF224231 : 0xFF472329;
+                int deltaColor = positive ? 0xFF4ADE80 : 0xFFF87171;
+
+                FlowLayout row = Containers.horizontalFlow(Sizing.fill(100), Sizing.content());
+                row.surface(Surface.flat(rowBg).and(Surface.outline(rowBorder)));
+                row.padding(Insets.of(6));
+                row.verticalAlignment(VerticalAlignment.CENTER);
+                row.gap(8);
+
+                FlowLayout leftText = Containers.verticalFlow(Sizing.expand(), Sizing.content());
+                leftText.gap(2);
+                if (!entry.timestamp().isEmpty()) {
+                    leftText.child(Components.label(Component.literal(entry.timestamp()).withStyle(ChatFormatting.DARK_GRAY)));
+                }
+                LabelComponent descLbl = Components.label(Component.literal(entry.description()).withStyle(ChatFormatting.WHITE));
+                descLbl.maxWidth(315);
+                leftText.child(descLbl);
+                row.child(leftText);
+
+                String deltaStr = switch (entry.type()) {
+                    case MONEY_INCOME -> (entry.delta() > 0 ? "+" : "") + entry.delta() + " $PR";
+                    case NPC_RECRUIT, NPC_LOSS -> (entry.delta() > 0 ? "+" : "") + entry.delta() + " жит.";
+                };
+                row.child(Components.label(Component.literal(deltaStr).withColor(deltaColor)));
+                listCol.child(row);
+            }
+        }
+
+        ScrollContainer<FlowLayout> logScroll = Containers.verticalScroll(Sizing.fill(100), Sizing.expand(), listCol);
+        if (scrollbar != null) logScroll.scrollbar(scrollbar);
+        logScroll.scrollbarThiccness(4);
+        logPanel.child(logScroll);
+        mainRow.child(logPanel);
+
+        // Right: 2 small centered summary boxes (+income and +recruits for the day, NO trend / NO arrows)
+        FlowLayout rightSummaryCol = Containers.verticalFlow(Sizing.fixed(142), Sizing.fill(100));
+        rightSummaryCol.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+        rightSummaryCol.gap(12);
+
+        rightSummaryCol.child(createSummaryStatBox(
+                "Доход за день",
+                (summary.totalMoneyDelta() > 0 ? "+" : "") + summary.totalMoneyDelta() + " $PR",
+                summary.totalMoneyDelta()
+        ));
+
+        rightSummaryCol.child(createSummaryStatBox(
+                "Вербовки за день",
+                (summary.totalNpcDelta() > 0 ? "+" : "") + summary.totalNpcDelta() + " жит.",
+                summary.totalNpcDelta()
+        ));
+
+        mainRow.child(rightSummaryCol);
+        parent.child(mainRow);
+    }
+
+    private static FlowLayout createSummaryStatBox(String label, String valueText, int rawDelta) {
+        int bg;
+        int border;
+        int textColor;
+        if (rawDelta > 0) {
+            bg = 0xFF131F19;
+            border = 0xFF28593E;
+            textColor = 0xFF4ADE80;
+        } else if (rawDelta < 0) {
+            bg = 0xFF211417;
+            border = 0xFF5E262E;
+            textColor = 0xFFF87171;
+        } else {
+            bg = 0xFF161A22;
+            border = 0xFF2D3340;
+            textColor = 0xFF9EA6B4;
+        }
+
+        FlowLayout box = Containers.verticalFlow(Sizing.fixed(136), Sizing.fixed(56));
+        box.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+        box.surface(Surface.flat(bg).and(Surface.outline(border)));
+        box.padding(Insets.of(6));
+        box.gap(5);
+
+        box.child(Components.label(Component.literal(label).withStyle(ChatFormatting.GRAY)));
+        box.child(Components.label(Component.literal(valueText).withColor(textColor)));
+        return box;
+    }
+
+    // =========================================================================
+    // SUB-TAB 3: PROGRESS (PLACEHOLDER)
+    // =========================================================================
+
+    private static void buildProgressTab(FlowLayout parent, FactionColorTheme theme) {
+        FlowLayout card = Containers.verticalFlow(Sizing.fill(100), Sizing.fill(100));
+        card.surface(Surface.flat(theme.cardBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
+        card.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+        card.gap(6);
+        card.child(Components.label(Component.literal("Прогресс фракции").withStyle(ChatFormatting.WHITE)));
+        card.child(Components.label(Component.literal("Раздел находится в разработке.").withStyle(ChatFormatting.GRAY)));
+        parent.child(card);
+    }
+
+    // =========================================================================
+    // EDIT MODE ("УПРАВЛЕНИЕ ФРАКЦИЕЙ")
     // =========================================================================
 
     private static void buildEditMode(
@@ -306,10 +637,9 @@ public final class MyFactionPanelBuilder {
             ScrollContainer.Scrollbar scrollbar,
             HostCallbacks host
     ) {
-        // Header bar
         FlowLayout topBar = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
         topBar.verticalAlignment(VerticalAlignment.CENTER);
-        topBar.child(Components.label(Component.literal("Редактирование фракции").withStyle(ChatFormatting.WHITE)));
+        topBar.child(Components.label(Component.literal("Управление фракцией").withStyle(ChatFormatting.WHITE)));
         topBar.child(Components.spacer());
 
         topBar.child(createButton(
@@ -433,10 +763,9 @@ public final class MyFactionPanelBuilder {
         // 2. Text fields
         int fieldW = 430;
         form.child(createLabeledEditBox("Название:", draft.name, FactionData.MAX_NAME_LENGTH, fieldW, val -> draft.name = val));
-        form.child(createLabeledEditBox("Подназвание (опционально):", draft.subtitle, FactionData.MAX_SUBTITLE_LENGTH, fieldW, val -> draft.subtitle = val));
+        form.child(createLabeledEditBox("Девиз / подназвание (опционально):", draft.subtitle, FactionData.MAX_SUBTITLE_LENGTH, fieldW, val -> draft.subtitle = val));
         form.child(createLabeledEditBox("Расы (опционально):", draft.races, FactionData.MAX_RACES_LENGTH, fieldW, val -> draft.races = val));
 
-        // Multiline description
         FlowLayout descGroup = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
         descGroup.gap(3);
         descGroup.child(Components.label(Component.literal("Описание:").withStyle(ChatFormatting.GRAY)));
@@ -453,15 +782,14 @@ public final class MyFactionPanelBuilder {
         form.child(createLabeledEditBox("Резиденция:", draft.residence, FactionData.MAX_RESIDENCE_LENGTH, fieldW, val -> draft.residence = val));
         form.child(createLabeledEditBox("Адрес резиденции:", draft.residenceAddress, FactionData.MAX_RESIDENCE_ADDRESS_LENGTH, fieldW, val -> draft.residenceAddress = val));
 
-        // 3. Open / Closed Switch (Green <-> Red)
+        // 3. Open / Closed Switch (ONLY in Edit Mode)
         FlowLayout switchRow = Containers.horizontalFlow(Sizing.fill(100), Sizing.content());
         switchRow.surface(Surface.flat(theme.cardBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
         switchRow.padding(Insets.of(8));
         switchRow.verticalAlignment(VerticalAlignment.CENTER);
         switchRow.gap(10);
 
-        LabelComponent switchTitle = Components.label(Component.literal("Принимает новых людей:").withStyle(ChatFormatting.WHITE));
-        switchRow.child(switchTitle);
+        switchRow.child(Components.label(Component.literal("Принимает новых людей:").withStyle(ChatFormatting.WHITE)));
         switchRow.child(Components.spacer());
 
         boolean isOpen = draft.openForJoining;

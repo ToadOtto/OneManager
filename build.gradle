@@ -27,7 +27,17 @@ sourceSets.main.resources {
 }
 
 repositories {
-    // Add here additional repositories if required by some of the dependencies below.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = "Modrinth"
+                url = "https://api.modrinth.com/maven"
+            }
+        }
+        filter {
+            includeGroup "maven.modrinth"
+        }
+    }
 }
 
 base {
@@ -136,6 +146,8 @@ dependencies {
     localRuntime files('mods/CreateNumismatics-1.1.0+neoforge-mc1.21.1.jar')
     localRuntime files('mods/jei-1.21.1-neoforge-19.76.1.481.jar')
     localRuntime files('mods/mezz_config-1.21.1-neoforge-0.7.1-standalone.jar')
+    localRuntime files('mods/Antique Atlas-1.21.1-8.0.1-NeoForge.jar')
+    localRuntime 'maven.modrinth:EkkPwdCY:apj1lnco'
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'

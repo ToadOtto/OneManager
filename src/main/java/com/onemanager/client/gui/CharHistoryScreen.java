@@ -200,6 +200,7 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
     private StateSubCategory currentStateSubCategory = null;
     private ProfessionSubCategory currentProfessionSubCategory = ProfessionSubCategory.MY_PROFESSIONS;
     private FactionSubCategory currentFactionSubCategory = FactionSubCategory.MY_FACTION;
+    private MyFactionPanelBuilder.OverviewSubTab currentFactionOverviewSubTab = MyFactionPanelBuilder.OverviewSubTab.OVERVIEW;
     private UUID inspectedFactionId = null;
     private FactionEditDraft factionEditDraft = null;
 
@@ -292,6 +293,7 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
         if (this.currentTab != Tab.FACTIONS) {
             this.inspectedFactionId = null;
             this.factionEditDraft = null;
+            this.currentFactionOverviewSubTab = MyFactionPanelBuilder.OverviewSubTab.OVERVIEW;
             FactionLogoCache.clearPreview();
         }
         if (this.currentTab == Tab.LETTERS) {
@@ -1894,6 +1896,7 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
             this.currentFactionSubCategory = FactionSubCategory.MY_FACTION;
             this.inspectedFactionId = null;
             this.factionEditDraft = null;
+            this.currentFactionOverviewSubTab = MyFactionPanelBuilder.OverviewSubTab.OVERVIEW;
             FactionLogoCache.clearPreview();
             rebuildUI();
         }));
@@ -1903,6 +1906,7 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
             this.currentFactionSubCategory = FactionSubCategory.INFLUENCE_BOARD;
             this.inspectedFactionId = null;
             this.factionEditDraft = null;
+            this.currentFactionOverviewSubTab = MyFactionPanelBuilder.OverviewSubTab.OVERVIEW;
             FactionLogoCache.clearPreview();
             rebuildUI();
         }));
@@ -1955,6 +1959,7 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
                     factionId -> {
                         this.inspectedFactionId = factionId;
                         this.factionEditDraft = null;
+                        this.currentFactionOverviewSubTab = MyFactionPanelBuilder.OverviewSubTab.OVERVIEW;
                         FactionLogoCache.clearPreview();
                         rebuildUI();
                     },
@@ -1968,6 +1973,19 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
 
     private MyFactionPanelBuilder.HostCallbacks createFactionHostCallbacks() {
         return new MyFactionPanelBuilder.HostCallbacks() {
+            @Override
+            public MyFactionPanelBuilder.OverviewSubTab getOverviewSubTab() {
+                return CharHistoryScreen.this.currentFactionOverviewSubTab;
+            }
+
+            @Override
+            public void setOverviewSubTab(MyFactionPanelBuilder.OverviewSubTab tab) {
+                CharHistoryScreen.this.currentFactionOverviewSubTab = tab != null
+                        ? tab
+                        : MyFactionPanelBuilder.OverviewSubTab.OVERVIEW;
+                rebuildUI();
+            }
+
             @Override
             public void startEditing(FactionData faction) {
                 CharHistoryScreen.this.factionEditDraft = new FactionEditDraft(faction);
@@ -1991,6 +2009,7 @@ public class CharHistoryScreen extends BaseOwoScreen<StackLayout> {
             public void backToInfluenceBoard() {
                 CharHistoryScreen.this.inspectedFactionId = null;
                 CharHistoryScreen.this.currentFactionSubCategory = FactionSubCategory.INFLUENCE_BOARD;
+                CharHistoryScreen.this.currentFactionOverviewSubTab = MyFactionPanelBuilder.OverviewSubTab.OVERVIEW;
                 CharHistoryScreen.this.factionEditDraft = null;
                 FactionLogoCache.clearPreview();
                 rebuildUI();

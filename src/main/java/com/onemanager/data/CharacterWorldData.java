@@ -4,6 +4,7 @@ import com.onemanager.OneManager;
 import com.onemanager.block.entity.TreasuryChestBlockEntity;
 import com.onemanager.faction.FactionBannerData;
 import com.onemanager.faction.FactionData;
+import com.onemanager.faction.FactionHistoryEntry;
 import com.onemanager.faction.FactionLogoStorage;
 import com.onemanager.faction.FactionManager;
 import com.onemanager.heist.HeistSession;
@@ -341,9 +342,27 @@ public class CharacterWorldData extends SavedData {
         }
         UUID id = UUID.randomUUID();
         FactionData faction = new FactionData(id, cleanName, subtitle, races, description, colorRgb);
+        faction.setFoundedDay(Math.max(1, this.totalDays));
         factions.put(id, faction);
         setDirty();
         return faction;
+    }
+
+    public void recordFactionHistory(UUID factionId, FactionHistoryEntry.Type type, int delta, String description) {
+        FactionData faction = getFactionById(factionId);
+        if (faction == null) return;
+        String timeStr = "День " + Math.max(1, this.totalDays) + " • "
+                + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+        faction.addHistoryEntry(new FactionHistoryEntry(type, delta, description, timeStr, getTotalElapsedTicks()));
+        setDirty();
+    }
+
+    public void refreshAllFactionHistorySnapshots() {
+        long nowTick = getTotalElapsedTicks();
+        for (FactionData f : factions.values()) {
+            f.refreshPublicHistorySnapshot(nowTick);
+        }
+        setDirty();
     }
 
     public boolean updateFaction(

@@ -7,6 +7,7 @@ import com.onemanager.data.MailEntry;
 import com.onemanager.data.PlayerCharacterData;
 import com.onemanager.faction.FactionBannerData;
 import com.onemanager.faction.FactionData;
+import com.onemanager.faction.FactionHistoryEntry;
 import com.onemanager.faction.FactionManager;
 import com.onemanager.reputation.ReputationManager;
 import net.minecraft.nbt.CompoundTag;
@@ -176,5 +177,55 @@ public class FactionDataTest {
         assertEquals(50, ReputationManager.getFactionInfluencePercent(worldData, p1));
         assertEquals(25, ReputationManager.getFactionInfluencePercent(worldData, p2));
         assertEquals(0, ReputationManager.getFactionInfluencePercent(worldData, p3));
+    }
+
+    @Test
+    public void testFactionHistoryWindowAndPublicSnapshot() {
+        FactionData fd = new FactionData(UUID.randomUUID(), "Тест", "", "", "", 0x336699);
+        fd.setFoundedDay(12);
+
+        // Old entry outside 2h 20m (168,000 ticks) window
+        fd.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.MONEY_INCOME, 999, "Старый доход", "День 1", 1_000L));
+        // Fresh entries inside window at tick 200,000
+        fd.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.MONEY_INCOME, 300, "Доход с жителей", "День 2", 180_000L));
+        fd.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.NPC_RECRUIT, 3, "Вербовка", "День 2", 190_000L));
+        fd.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.NPC_LOSS, -1, "Потеря", "День 2", 195_000L));
+
+        List<FactionHistoryEntry> recent = fd.getRecentLiveHistory(200_000L);
+        assertEquals(3, recent.size());
+        FactionHistoryEntry.HistorySummary summary = FactionHistoryEntry.computeSummary(recent);
+        assertEquals(300, summary.totalMoneyDelta());
+        assertEquals(2, summary.totalNpcDelta());
+
+        // Public snapshot remains empty until refreshPublicHistorySnapshot is called
+        assertTrue(fd.getPublicHistorySnapshot().isEmpty());
+
+        fd.refreshPublicHistorySnapshot(200_000L);
+        assertEquals(3, fd.getPublicHistorySnapshot().size());
+
+        // New live entry after snapshot does NOT appear in public snapshot until next 2h 20m refresh
+        fd.addHistoryEntry(new FactionHistoryEntry(FactionHistoryEntry.Type.MONEY_INCOME, 150, "Свежий доход", "День 2", 205_000L));
+        assertEquals(4, fd.getRecentLiveHistory(205_000L).size());
+        assertEquals(3, fd.getPublicHistorySnapshot().size());
+
+        CompoundTag tag = fd.toNBT();
+        FactionData loaded = FactionData.fromNBT(tag);
+        assertEquals(12, loaded.getFoundedDay());
+        assertEquals(5, loaded.getLiveHistory().size());
+        assertEquals(3, loaded.getPublicHistorySnapshot().size());
+    }
+
+    @Test
+    public void testAntiqueAtlasJarAndMetadataPresent() throws Exception {
+        java.nio.file.Path jarPath = java.nio.file.Paths.get("mods", "Antique Atlas-1.21.1-8.0.1-NeoForge.jar");
+        assertTrue(java.nio.file.Files.isRegularFile(jarPath), "Antique Atlas jar must exist in mods/");
+
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jarPath.toFile())) {
+            java.util.zip.ZipEntry tomlEntry = zip.getEntry("META-INF/neoforge.mods.toml");
+            assertNotNull(tomlEntry, "Antique Atlas neoforge.mods.toml must exist");
+            String toml = new String(zip.getInputStream(tomlEntry).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(toml.contains("modId=\"antiqueatlas\""), "Expected antiqueatlas modId");
+            assertTrue(toml.contains("version=\"8.0.1\""), "Expected version 8.0.1");
+        }
     }
 }

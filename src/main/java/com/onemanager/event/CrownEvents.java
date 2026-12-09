@@ -224,6 +224,7 @@ public class CrownEvents {
             }
 
             if (worldData.isWeekCompletedThisTick()) {
+                worldData.refreshAllFactionHistorySnapshots();
                 worldData.setDirty();
                 com.onemanager.network.NetworkHandler.broadcastToAll(new com.onemanager.network.SyncAllCharactersPacket(worldData.save(new net.minecraft.nbt.CompoundTag()), false));
             }

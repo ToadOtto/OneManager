@@ -7,6 +7,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.onemanager.data.CharacterWorldData;
 import com.onemanager.faction.FactionData;
+import com.onemanager.faction.FactionHistoryEntry;
 import com.onemanager.faction.FactionLogoStorage;
 import com.onemanager.faction.FactionManager;
 import com.onemanager.item.ModItems;
@@ -1089,6 +1090,28 @@ public class ModCommands {
                             ctx.getSource().sendSuccess(() -> Component.literal("Стартовые 4 тестовые фракции и 20 НПС жителей переинициализированы.").withStyle(ChatFormatting.GREEN), true);
                             return 1;
                         })
+                )
+                .then(Commands.literal("income")
+                        .requires(source -> source.hasPermission(2))
+                        .then(Commands.argument("amount", IntegerArgumentType.integer(-100000, 100000))
+                                .then(Commands.argument("factionName", StringArgumentType.greedyString())
+                                        .executes(ctx -> {
+                                            int amount = IntegerArgumentType.getInteger(ctx, "amount");
+                                            String factionName = StringArgumentType.getString(ctx, "factionName");
+                                            return recordTestFactionIncome(ctx.getSource(), factionName, amount);
+                                        })
+                                )
+                        )
+                )
+                .then(Commands.literal("snapshot")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            CharacterWorldData wd = CharacterWorldData.get(ctx.getSource().getServer());
+                            wd.refreshAllFactionHistorySnapshots();
+                            NetworkHandler.broadcastToAll(new SyncAllCharactersPacket(wd.save(new CompoundTag()), false));
+                            ctx.getSource().sendSuccess(() -> Component.literal("Публичные снимки истории фракций обновлены.").withStyle(ChatFormatting.GREEN), true);
+                            return 1;
+                        })
                 );
     }
 
@@ -1113,11 +1136,36 @@ public class ModCommands {
             source.sendFailure(Component.literal("Фракция «" + factionName + "» не найдена.").withStyle(ChatFormatting.RED));
             return 0;
         }
+        int oldCount = faction.getRecruitedNpcCount();
         faction.setRecruitedNpcCount(count);
+        int diff = count - oldCount;
+        if (diff > 0) {
+            wd.recordFactionHistory(faction.getId(), FactionHistoryEntry.Type.NPC_RECRUIT, diff,
+                    "Завербованы жители: +" + diff + " чел.");
+        } else if (diff < 0) {
+            wd.recordFactionHistory(faction.getId(), FactionHistoryEntry.Type.NPC_LOSS, diff,
+                    "Потеряны жители: " + diff + " чел.");
+        }
         wd.setDirty();
         NetworkHandler.broadcastToAll(new SyncAllCharactersPacket(wd.save(new CompoundTag()), false));
         int pct = FactionManager.getInfluencePercent(wd, faction);
         source.sendSuccess(() -> Component.literal("У фракции «" + faction.getName() + "» завербованных НПС: " + count + " (" + pct + "%).").withStyle(ChatFormatting.GREEN), true);
+        return 1;
+    }
+
+    private static int recordTestFactionIncome(CommandSourceStack source, String factionName, int amount) {
+        CharacterWorldData wd = CharacterWorldData.get(source.getServer());
+        FactionData faction = wd.getFactionByName(factionName);
+        if (faction == null) {
+            source.sendFailure(Component.literal("Фракция «" + factionName + "» не найдена.").withStyle(ChatFormatting.RED));
+            return 0;
+        }
+        String desc = amount >= 0
+                ? "Доход с жителей (" + faction.getRecruitedNpcCount() + " чел.)"
+                : "Расход на содержание (" + faction.getRecruitedNpcCount() + " чел.)";
+        wd.recordFactionHistory(faction.getId(), FactionHistoryEntry.Type.MONEY_INCOME, amount, desc);
+        NetworkHandler.broadcastToAll(new SyncAllCharactersPacket(wd.save(new CompoundTag()), false));
+        source.sendSuccess(() -> Component.literal("Запись в историю фракции «" + faction.getName() + "»: " + (amount >= 0 ? "+" : "") + amount + " $PR.").withStyle(ChatFormatting.GREEN), true);
         return 1;
     }
 

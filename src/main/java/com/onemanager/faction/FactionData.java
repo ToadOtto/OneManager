@@ -1,8 +1,12 @@
 package com.onemanager.faction;
 
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -23,6 +27,12 @@ public class FactionData {
     public static final String KEY_BANNER = "banner";
     public static final String KEY_RECRUITED_NPC_COUNT = "recruited_npc_count";
     public static final String KEY_CREATED_AT = "created_at";
+    public static final String KEY_FOUNDED_DAY = "founded_day";
+    public static final String KEY_LIVE_HISTORY = "history_live";
+    public static final String KEY_PUBLIC_HISTORY = "history_public_snapshot";
+    public static final String KEY_LAST_SNAPSHOT_TICK = "history_snapshot_tick";
+
+    public static final int MAX_HISTORY_ENTRIES = 200;
 
     public static final int MAX_NAME_LENGTH = 40;
     public static final int MAX_SUBTITLE_LENGTH = 60;
@@ -44,6 +54,10 @@ public class FactionData {
     private FactionBannerData banner;
     private int recruitedNpcCount;
     private long createdAt;
+    private int foundedDay = 1;
+    private final List<FactionHistoryEntry> liveHistory = new ArrayList<>();
+    private final List<FactionHistoryEntry> publicHistorySnapshot = new ArrayList<>();
+    private long lastPublicSnapshotTick = 0L;
 
     public FactionData(UUID id, String name, String subtitle, String races, String description, int colorRgb) {
         this(id, name, subtitle, races, description, "", "", colorRgb, true, "", FactionBannerData.empty(), 0, System.currentTimeMillis());
@@ -188,6 +202,62 @@ public class FactionData {
         this.createdAt = createdAt;
     }
 
+    public int getFoundedDay() {
+        return Math.max(1, foundedDay);
+    }
+
+    public void setFoundedDay(int foundedDay) {
+        this.foundedDay = Math.max(1, foundedDay);
+    }
+
+    public void addHistoryEntry(FactionHistoryEntry entry) {
+        if (entry == null) return;
+        this.liveHistory.add(0, entry);
+        while (this.liveHistory.size() > MAX_HISTORY_ENTRIES) {
+            this.liveHistory.remove(this.liveHistory.size() - 1);
+        }
+    }
+
+    public List<FactionHistoryEntry> getLiveHistory() {
+        return Collections.unmodifiableList(liveHistory);
+    }
+
+    /**
+     * Returns live history entries within the last 2h 20m (168,000 ticks) window.
+     */
+    public List<FactionHistoryEntry> getRecentLiveHistory(long currentTick) {
+        List<FactionHistoryEntry> recent = new ArrayList<>();
+        for (FactionHistoryEntry e : liveHistory) {
+            if (currentTick < e.gameTick() || (currentTick - e.gameTick()) <= FactionHistoryEntry.HISTORY_DAY_TICKS) {
+                recent.add(e);
+            }
+        }
+        return Collections.unmodifiableList(recent);
+    }
+
+    public List<FactionHistoryEntry> getPublicHistorySnapshot() {
+        return Collections.unmodifiableList(publicHistorySnapshot);
+    }
+
+    public long getLastPublicSnapshotTick() {
+        return lastPublicSnapshotTick;
+    }
+
+    /**
+     * Copies the recent live history into the public snapshot (called once per 2h 20m day).
+     */
+    public void refreshPublicHistorySnapshot(long currentTick) {
+        this.publicHistorySnapshot.clear();
+        this.publicHistorySnapshot.addAll(getRecentLiveHistory(currentTick));
+        this.lastPublicSnapshotTick = Math.max(0L, currentTick);
+    }
+
+    public void addPublicSnapshotEntryDirect(FactionHistoryEntry entry) {
+        if (entry != null) {
+            this.publicHistorySnapshot.add(entry);
+        }
+    }
+
     public CompoundTag toNBT() {
         CompoundTag tag = new CompoundTag();
         tag.putUUID(KEY_ID, id);
@@ -203,6 +273,20 @@ public class FactionData {
         tag.put(KEY_BANNER, banner.toNBT());
         tag.putInt(KEY_RECRUITED_NPC_COUNT, recruitedNpcCount);
         tag.putLong(KEY_CREATED_AT, createdAt);
+        tag.putInt(KEY_FOUNDED_DAY, getFoundedDay());
+        tag.putLong(KEY_LAST_SNAPSHOT_TICK, lastPublicSnapshotTick);
+
+        ListTag liveList = new ListTag();
+        for (FactionHistoryEntry e : liveHistory) {
+            liveList.add(e.toNBT());
+        }
+        tag.put(KEY_LIVE_HISTORY, liveList);
+
+        ListTag pubList = new ListTag();
+        for (FactionHistoryEntry e : publicHistorySnapshot) {
+            pubList.add(e.toNBT());
+        }
+        tag.put(KEY_PUBLIC_HISTORY, pubList);
         return tag;
     }
 
@@ -233,6 +317,25 @@ public class FactionData {
         int recruited = tag.contains(KEY_RECRUITED_NPC_COUNT, Tag.TAG_ANY_NUMERIC) ? tag.getInt(KEY_RECRUITED_NPC_COUNT) : 0;
         long createdAt = tag.contains(KEY_CREATED_AT, Tag.TAG_ANY_NUMERIC) ? tag.getLong(KEY_CREATED_AT) : System.currentTimeMillis();
 
-        return new FactionData(id, name, subtitle, races, description, residence, residenceAddress, colorRgb, open, logoHash, banner, recruited, createdAt);
+        FactionData fd = new FactionData(id, name, subtitle, races, description, residence, residenceAddress, colorRgb, open, logoHash, banner, recruited, createdAt);
+        if (tag.contains(KEY_FOUNDED_DAY, Tag.TAG_ANY_NUMERIC)) {
+            fd.setFoundedDay(tag.getInt(KEY_FOUNDED_DAY));
+        }
+        if (tag.contains(KEY_LAST_SNAPSHOT_TICK, Tag.TAG_ANY_NUMERIC)) {
+            fd.lastPublicSnapshotTick = Math.max(0L, tag.getLong(KEY_LAST_SNAPSHOT_TICK));
+        }
+        if (tag.contains(KEY_LIVE_HISTORY, Tag.TAG_LIST)) {
+            ListTag liveList = tag.getList(KEY_LIVE_HISTORY, Tag.TAG_COMPOUND);
+            for (int i = 0; i < liveList.size(); i++) {
+                fd.liveHistory.add(FactionHistoryEntry.fromNBT(liveList.getCompound(i)));
+            }
+        }
+        if (tag.contains(KEY_PUBLIC_HISTORY, Tag.TAG_LIST)) {
+            ListTag pubList = tag.getList(KEY_PUBLIC_HISTORY, Tag.TAG_COMPOUND);
+            for (int i = 0; i < pubList.size(); i++) {
+                fd.publicHistorySnapshot.add(FactionHistoryEntry.fromNBT(pubList.getCompound(i)));
+            }
+        }
+        return fd;
     }
 }
