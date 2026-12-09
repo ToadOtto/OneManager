@@ -20,6 +20,7 @@ public class NpcVillagerEntry {
     private static final String KEY_FACTION_ID = "faction_id";
     private static final String KEY_RECRUITED_DATE = "recruited_date";
     private static final String KEY_RECRUITED_DAY = "recruited_day";
+    private static final String KEY_WEEKLY_INCOME = "weekly_income";
 
     private final UUID id;
     private String name;
@@ -30,6 +31,7 @@ public class NpcVillagerEntry {
     private UUID factionId;
     private String recruitedDate;
     private int recruitedDay;
+    private int weeklyIncome;
 
     public NpcVillagerEntry(
             UUID id,
@@ -41,6 +43,20 @@ public class NpcVillagerEntry {
             String recruitedDate,
             int recruitedDay
     ) {
+        this(id, name, profession, rank, location, factionId, recruitedDate, recruitedDay, defaultWeeklyIncomeForRank(rank));
+    }
+
+    public NpcVillagerEntry(
+            UUID id,
+            String name,
+            String profession,
+            int rank,
+            String location,
+            @Nullable UUID factionId,
+            String recruitedDate,
+            int recruitedDay,
+            int weeklyIncome
+    ) {
         this.id = Objects.requireNonNullElseGet(id, UUID::randomUUID);
         this.name = cleanText(name, "Житель");
         this.profession = cleanText(profession, "Разнорабочий");
@@ -49,6 +65,18 @@ public class NpcVillagerEntry {
         this.factionId = factionId;
         this.recruitedDate = factionId != null ? cleanText(recruitedDate, "День 1") : "";
         this.recruitedDay = factionId != null ? Math.max(1, recruitedDay) : 0;
+        this.weeklyIncome = Math.max(0, weeklyIncome);
+    }
+
+    public static int defaultWeeklyIncomeForRank(int rank) {
+        return switch (clampRank(rank)) {
+            case 1 -> 15;
+            case 2 -> 25;
+            case 3 -> 40;
+            case 4 -> 60;
+            case 5 -> 85;
+            default -> 25;
+        };
     }
 
     private static String cleanText(String value, String fallback) {
@@ -153,6 +181,14 @@ public class NpcVillagerEntry {
         return Math.max(0, currentTotalDays - this.recruitedDay);
     }
 
+    public int getWeeklyIncome() {
+        return weeklyIncome;
+    }
+
+    public void setWeeklyIncome(int weeklyIncome) {
+        this.weeklyIncome = Math.max(0, weeklyIncome);
+    }
+
     public CompoundTag toNBT() {
         CompoundTag tag = new CompoundTag();
         tag.putUUID(KEY_ID, id);
@@ -160,6 +196,7 @@ public class NpcVillagerEntry {
         tag.putString(KEY_PROFESSION, profession);
         tag.putInt(KEY_RANK, rank);
         tag.putString(KEY_LOCATION, location);
+        tag.putInt(KEY_WEEKLY_INCOME, weeklyIncome);
         if (factionId != null) {
             tag.putUUID(KEY_FACTION_ID, factionId);
             tag.putString(KEY_RECRUITED_DATE, recruitedDate);
@@ -180,6 +217,9 @@ public class NpcVillagerEntry {
         UUID factionId = tag.hasUUID(KEY_FACTION_ID) ? tag.getUUID(KEY_FACTION_ID) : null;
         String recruitedDate = tag.contains(KEY_RECRUITED_DATE, Tag.TAG_STRING) ? tag.getString(KEY_RECRUITED_DATE) : "";
         int recruitedDay = tag.contains(KEY_RECRUITED_DAY, Tag.TAG_ANY_NUMERIC) ? tag.getInt(KEY_RECRUITED_DAY) : 0;
-        return new NpcVillagerEntry(id, name, profession, rank, location, factionId, recruitedDate, recruitedDay);
+        int weeklyIncome = tag.contains(KEY_WEEKLY_INCOME, Tag.TAG_ANY_NUMERIC)
+                ? tag.getInt(KEY_WEEKLY_INCOME)
+                : defaultWeeklyIncomeForRank(rank);
+        return new NpcVillagerEntry(id, name, profession, rank, location, factionId, recruitedDate, recruitedDay, weeklyIncome);
     }
 }

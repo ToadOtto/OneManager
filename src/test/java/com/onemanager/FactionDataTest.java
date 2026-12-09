@@ -1,6 +1,7 @@
 package com.onemanager;
 
 import com.onemanager.client.gui.components.SpotlightHoverEffect;
+import com.onemanager.client.gui.faction.FactionColorTheme;
 import com.onemanager.data.ActiveCharacter;
 import com.onemanager.data.CharacterWorldData;
 import com.onemanager.data.DeadCharacter;
@@ -244,9 +245,10 @@ public class FactionDataTest {
         UUID villagerId = UUID.randomUUID();
         UUID factionId = UUID.randomUUID();
         NpcVillagerEntry recruited = new NpcVillagerEntry(
-                villagerId, "Алрик Ворн", "Алхимик", 4, "Башня Арканов", factionId, "День 3", 3
+                villagerId, "Алрик Ворн", "Алхимик", 4, "Башня Арканов", factionId, "День 3", 3, 75
         );
-        NpcVillagerEntry loadedRecruited = NpcVillagerEntry.fromNBT(recruited.toNBT());
+        CompoundTag recruitedNbt = recruited.toNBT();
+        NpcVillagerEntry loadedRecruited = NpcVillagerEntry.fromNBT(recruitedNbt);
         assertEquals(villagerId, loadedRecruited.getId());
         assertEquals("Алрик Ворн", loadedRecruited.getName());
         assertEquals("Алхимик", loadedRecruited.getProfession());
@@ -256,7 +258,13 @@ public class FactionDataTest {
         assertEquals("День 3", loadedRecruited.getRecruitedDate());
         assertEquals(3, loadedRecruited.getRecruitedDay());
         assertEquals(7, loadedRecruited.getDaysRecruited(10));
+        assertEquals(75, loadedRecruited.getWeeklyIncome());
         assertTrue(loadedRecruited.isRecruited());
+
+        // Legacy NBT without weekly_income falls back to rank default
+        recruitedNbt.remove("weekly_income");
+        NpcVillagerEntry migrated = NpcVillagerEntry.fromNBT(recruitedNbt);
+        assertEquals(NpcVillagerEntry.defaultWeeklyIncomeForRank(4), migrated.getWeeklyIncome());
 
         NpcVillagerEntry neutral = new NpcVillagerEntry(
                 UUID.randomUUID(), "Нейтан Лоу", "Писарь", 2, "Окраина поселения", null, "День 5", 5
@@ -267,6 +275,7 @@ public class FactionDataTest {
         assertEquals("", loadedNeutral.getRecruitedDate());
         assertEquals(0, loadedNeutral.getRecruitedDay());
         assertEquals(0, loadedNeutral.getDaysRecruited(10));
+        assertEquals(NpcVillagerEntry.defaultWeeklyIncomeForRank(2), loadedNeutral.getWeeklyIncome());
         assertEquals("Подмастерье (2)", loadedNeutral.formatRank());
     }
 
@@ -342,5 +351,18 @@ public class FactionDataTest {
         int halfAlpha = (SpotlightHoverEffect.computeTintedScrimArgb(0x2B7EC1, 0.5f) >>> 24) & 0xFF;
         assertEquals(Math.round(SpotlightHoverEffect.DEFAULT_MAX_SCRIM_ALPHA * 0.5f), halfAlpha);
         assertEquals(0, (SpotlightHoverEffect.computeTintedScrimArgb(0x2B7EC1, 0.0f) >>> 24) & 0xFF);
+    }
+
+    @Test
+    public void testHighContrastFactionColorTheme() {
+        FactionColorTheme blueTheme = FactionColorTheme.fromRgb(0x2B7EC1);
+        int bgBlue = blueTheme.cardBgArgb() & 0xFF;
+        int hoverBlue = blueTheme.cardHoverArgb() & 0xFF;
+        int borderBlue = blueTheme.borderSubtleArgb() & 0xFF;
+        int accentBlue = blueTheme.accentArgb() & 0xFF;
+
+        assertTrue(hoverBlue > bgBlue, "Hover card blue channel must stand out over idle card");
+        assertTrue(borderBlue > bgBlue, "Subtle border must remain brighter than card background");
+        assertTrue(accentBlue >= 0xC0, "Accent outline should be bright enough against dark surfaces");
     }
 }

@@ -14,12 +14,12 @@ public record FactionColorTheme(
 ) {
     public static FactionColorTheme fromRgb(int rgb) {
         int clean = rgb & 0xFFFFFF;
-        int accent = 0xFF000000 | clean;
-        int borderSubtle = 0xFF000000 | blendRgb(0x1C2029, clean, 0.45f);
-        int panelBg = 0xFF000000 | blendRgb(0x111317, clean, 0.11f);
-        int cardBg = 0xFF000000 | blendRgb(0x161922, clean, 0.16f);
-        int cardHover = 0xFF000000 | blendRgb(0x1E2330, clean, 0.25f);
-        int dominantGlow = 0xFF000000 | blendRgb(clean, 0xFFFFFF, 0.42f);
+        int accent = 0xFF000000 | blendRgb(clean, 0xFFFFFF, 0.14f);
+        int borderSubtle = 0xFF000000 | blendRgb(0x161A22, clean, 0.68f);
+        int panelBg = 0xFF000000 | blendRgb(0x0E1015, clean, 0.20f);
+        int cardBg = 0xFF000000 | blendRgb(0x13161E, clean, 0.28f);
+        int cardHover = 0xFF000000 | blendRgb(0x1A202D, clean, 0.40f);
+        int dominantGlow = 0xFF000000 | blendRgb(clean, 0xFFFFFF, 0.48f);
         return new FactionColorTheme(clean, accent, borderSubtle, panelBg, cardBg, cardHover, dominantGlow);
     }
 

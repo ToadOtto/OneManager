@@ -525,7 +525,7 @@ public final class InfluenceBoardPanelBuilder {
         }
     }
 
-    private static void openVillagerDossierModal(
+    public static void openVillagerDossierModal(
             CharacterWorldData worldData,
             NpcVillagerEntry villager,
             @Nullable FactionData faction,
@@ -589,6 +589,7 @@ public final class InfluenceBoardPanelBuilder {
         fieldsBox.child(createDossierRow("Имя:", villager.getName(), 0xFFFFFFFF));
         fieldsBox.child(createDossierRow("Профессия:", villager.getProfession(), 0xFFD6DCE8));
         fieldsBox.child(createDossierRow("Ранг:", villager.formatRank(), theme.dominantGlowArgb()));
+        fieldsBox.child(createDossierRow("Доход в неделю:", villager.getWeeklyIncome() + " $PR", 0xFF8BE28B));
         fieldsBox.child(createDossierRow("Локация:", villager.getLocation(), 0xFFD6DCE8));
         fieldsBox.child(createDossierRow("Дата вербовки:", recruitedDateText, recruited ? 0xFFD6DCE8 : 0xFF9AA2B2));
         fieldsBox.child(createDossierRow("Дней завербован:", daysText, recruited ? 0xFF8BE28B : 0xFF9AA2B2));
