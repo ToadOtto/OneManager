@@ -544,7 +544,7 @@ public final class InfluenceBoardPanelBuilder {
         OverlayContainer<FlowLayout> overlay = modalOpener.apply(modal);
 
         // Header with villager head portrait + name + faction + close button
-        FlowLayout header = Containers.horizontalFlow(Sizing.fill(100), Sizing.content());
+        FlowLayout header = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(34));
         header.verticalAlignment(VerticalAlignment.CENTER);
         header.gap(8);
 
@@ -569,7 +569,7 @@ public final class InfluenceBoardPanelBuilder {
         titleCol.child(factionLbl);
         header.child(titleCol);
 
-        header.child(Components.spacer());
+        header.child(Containers.horizontalFlow(Sizing.expand(), Sizing.fixed(1)));
         header.child(createSimpleBtn("✕", 16, 16, theme.cardBgArgb(), theme.cardHoverArgb(), theme.accentArgb(), overlay::remove));
         modal.child(header);
 

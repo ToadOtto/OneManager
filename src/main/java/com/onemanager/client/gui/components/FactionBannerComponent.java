@@ -35,12 +35,18 @@ public class FactionBannerComponent extends BaseComponent {
     private final int factionRgb;
     private final int widthPx;
     private final int heightPx;
+    private final boolean showFrame;
 
     public FactionBannerComponent(FactionBannerData bannerData, int factionRgb, int widthPx, int heightPx) {
+        this(bannerData, factionRgb, widthPx, heightPx, true);
+    }
+
+    public FactionBannerComponent(FactionBannerData bannerData, int factionRgb, int widthPx, int heightPx, boolean showFrame) {
         this.bannerData = bannerData != null ? bannerData : FactionBannerData.empty();
         this.factionRgb = factionRgb & 0xFFFFFF;
-        this.widthPx = Math.max(16, widthPx);
-        this.heightPx = Math.max(32, heightPx);
+        this.widthPx = Math.max(12, widthPx);
+        this.heightPx = Math.max(24, heightPx);
+        this.showFrame = showFrame;
         this.sizing(Sizing.fixed(this.widthPx), Sizing.fixed(this.heightPx));
         if (!this.bannerData.hasBanner()) {
             this.tooltip(Component.literal("Баннер не выбран"));
@@ -52,18 +58,24 @@ public class FactionBannerComponent extends BaseComponent {
     @Override
     public void draw(OwoUIDrawContext context, int mouseX, int mouseY, float partialTicks, float delta) {
         FactionColorTheme theme = FactionColorTheme.fromRgb(factionRgb);
-        context.fill(this.x, this.y, this.x + this.widthPx, this.y + this.heightPx, theme.cardBgArgb());
+        if (showFrame) {
+            context.fill(this.x, this.y, this.x + this.widthPx, this.y + this.heightPx, theme.cardBgArgb());
+        }
 
-        int pad = 2;
+        int pad = showFrame ? 2 : 0;
         int rx = this.x + pad;
         int ry = this.y + pad;
         int rw = Math.max(8, this.widthPx - pad * 2);
         int rh = Math.max(16, this.heightPx - pad * 2);
 
         if (!bannerData.hasBanner()) {
-            context.fill(rx + 2, ry + 2, rx + rw - 2, ry + rh - 2, 0x22000000 | factionRgb);
-            context.renderOutline(rx + 2, ry + 2, rw - 4, rh - 4, theme.borderSubtleArgb());
-            context.renderOutline(this.x, this.y, this.widthPx, this.heightPx, theme.accentArgb());
+            if (showFrame) {
+                context.fill(rx + 2, ry + 2, rx + rw - 2, ry + rh - 2, 0x22000000 | factionRgb);
+                context.renderOutline(rx + 2, ry + 2, rw - 4, rh - 4, theme.borderSubtleArgb());
+                context.renderOutline(this.x, this.y, this.widthPx, this.heightPx, theme.accentArgb());
+            } else {
+                context.fill(rx, ry, rx + rw, ry + rh, 0xCC000000 | factionRgb);
+            }
             return;
         }
 
@@ -95,7 +107,9 @@ public class FactionBannerComponent extends BaseComponent {
         }
 
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
-        context.renderOutline(this.x, this.y, this.widthPx, this.heightPx, theme.accentArgb());
+        if (showFrame) {
+            context.renderOutline(this.x, this.y, this.widthPx, this.heightPx, theme.accentArgb());
+        }
     }
 
     private static void drawBannerSpriteFront(Matrix4f mat, TextureAtlasSprite sprite, int x, int y, int w, int h, int argbColor) {
