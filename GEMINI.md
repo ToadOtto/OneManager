@@ -26,6 +26,12 @@
   - All primary navigation tab buttons in the left list, category switching buttons (such as in the professions tab), sub-tabs, interactive cards, and action buttons MUST play the standard Minecraft button click sound from settings:
     `UiSoundHelper.playButtonClick();` (invoking `Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));`).
   - Since custom owo-ui container components (`FlowLayout`, `StackLayout`) used as buttons do not play sound automatically, always ensure this sound is explicitly called in `mouseDown()` / click handlers when `button == 0`.
+- **Spotlight Hover Effect (3-Pass Tinted Dim & Pop-Out)**:
+  - When building interactive boards or dashboards with spotlight focus on hover, use `SpotlightHoverEffect` and a 3-pass draw pipeline:
+    1. **Pass 1**: Set `skipNormalDraw = true` on spotlighted children/segments, call `super.draw(...)`, then `context.flush()`, then reset flags.
+    2. **Pass 2**: Draw the subtle color-tinted dark scrim via `SpotlightHoverEffect.drawTintedScrim(...)` (defaults to ~13% tint of the hovered faction/element RGB or any custom caller RGB) — this flushes automatically.
+    3. **Pass 3**: Draw the popped-out/scaled/lifted elements (and direct `Tesselator` geometry) above the scrim, then call `context.flush()`.
+  - Full implementation details and edge cases are documented in `PROJECT_CONTEXT.md` (Section 8).
 
 ## 3. Project Knowledge Base
 - **Full Architecture & Features**: Always refer to `PROJECT_CONTEXT.md` for complete documentation on all existing systems (Treasury, Chests, Graph, Characters, Laws, Notes, GUI tabs, Networking, Data storage). Update `PROJECT_CONTEXT.md` upon user request when new features are added.

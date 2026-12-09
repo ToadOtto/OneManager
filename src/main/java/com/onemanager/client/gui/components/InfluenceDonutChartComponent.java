@@ -198,12 +198,14 @@ public class InfluenceDonutChartComponent extends BaseComponent {
             }
         }
 
-        // Draw pixelated all_villagers icon + total resident count inside the donut core
-        int scaleMult = innerRadius >= 52.0f ? 3 : 2;
-        int iconW = 24 * scaleMult;
-        int iconH = 12 * scaleMult;
+        // Draw pixelated all_villagers icon (reduced by 50%) + total resident count inside the donut core
+        float iconScale = innerRadius >= 52.0f ? 1.5f : 1.0f;
+        int iconW = Math.round(24 * iconScale);
+        int iconH = Math.round(12 * iconScale);
+        float numScale = 1.4f;
+        int blockH = iconH + 5 + Math.round(9 * numScale);
         int iconX = Math.round(cx - iconW / 2.0f);
-        int iconY = Math.round(cy - iconH / 2.0f - 9.0f);
+        int iconY = Math.round(cy - blockH / 2.0f);
 
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
@@ -213,7 +215,6 @@ public class InfluenceDonutChartComponent extends BaseComponent {
         Font font = Minecraft.getInstance().font;
         if (font != null) {
             String countStr = String.valueOf(totalNpcCount);
-            float numScale = 1.45f;
             int textW = font.width(countStr);
             float drawX = cx - (textW * numScale) / 2.0f;
             float drawY = iconY + iconH + 5.0f;

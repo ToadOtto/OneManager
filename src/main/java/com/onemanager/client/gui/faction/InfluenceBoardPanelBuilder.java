@@ -5,12 +5,14 @@ import com.onemanager.client.gui.UiSoundHelper;
 import com.onemanager.client.gui.components.FactionLogoComponent;
 import com.onemanager.client.gui.components.InfluenceDonutChartComponent;
 import com.onemanager.client.gui.components.ScaledLabelComponent;
+import com.onemanager.client.gui.components.SpotlightHoverEffect;
 import com.onemanager.client.gui.components.TextureIconComponent;
+import com.onemanager.client.gui.components.VillagerHeadCellComponent;
 import com.onemanager.data.CharacterWorldData;
 import com.onemanager.faction.FactionData;
 import com.onemanager.faction.FactionManager;
+import com.onemanager.faction.NpcVillagerEntry;
 import io.wispforest.owo.ui.component.Components;
-import io.wispforest.owo.ui.component.ItemComponent;
 import io.wispforest.owo.ui.component.LabelComponent;
 import io.wispforest.owo.ui.container.Containers;
 import io.wispforest.owo.ui.container.FlowLayout;
@@ -27,11 +29,13 @@ import io.wispforest.owo.ui.core.VerticalAlignment;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -39,19 +43,25 @@ import java.util.function.Function;
 
 /**
  * Builds the "Доска Влияния" sub-tab:
- * - Larger scale matching the Reputation tab
- * - Frameless corner faction groups (borderless cropped logo, centered name, % + villager count row at bottom)
- * - Center donut chart with pixelated all_villagers icon + total resident count, tooltip-only segments
- * - 3-pass synchronized dim & pop-out spotlight hover across faction groups and donut arcs
- * - Click on any faction element or donut segment to open that faction's overview page
- * - 3 centered action stub buttons at the bottom
+ * - Pinned top title "Влияние фракций"
+ * - Responsive resident villager heads grid (max 3 rows, framed by faction color, click for Dossier)
+ * - Shifted-down (+15px) influence donut chart + top-4 corner faction groups
+ * - 3-pass color-tinted spotlight hover synchronized across villager cells, corner groups, and donut arcs
  */
 public final class InfluenceBoardPanelBuilder {
     public static final ResourceLocation TEXTURE_VILLAGER_ICON = ResourceLocation.fromNamespaceAndPath(
             OneManager.MOD_ID, "textures/gui/factions/villager_icon.png"
     );
 
+    private static final int BOARD_SHIFT_DOWN_PX = 15;
+    private static final int DONUT_SIZE = 228;
+    private static final int GRID_MAX_WIDTH = 580;
+
     private InfluenceBoardPanelBuilder() {}
+
+    public static FactionManager.VillagerGridLayout computeVillagerGridLayout(int villagerCount, int maxWidthPx) {
+        return FactionManager.computeVillagerGridLayout(villagerCount, maxWidthPx);
+    }
 
     public static FlowLayout build(
             CharacterWorldData worldData,
@@ -70,6 +80,16 @@ public final class InfluenceBoardPanelBuilder {
         Set<UUID> dominantIds = FactionManager.getDominantFactionIds(worldData);
         int totalNpc = FactionManager.getEffectiveTotalNpcPopulation(worldData);
         int neutralNpc = Math.max(0, worldData.getNeutralNpcCount());
+
+        Map<UUID, FactionData> factionById = new HashMap<>();
+        Map<UUID, Integer> factionOrderMap = new HashMap<>();
+        Map<UUID, Integer> factionColorMap = new HashMap<>();
+        for (int i = 0; i < sorted.size(); i++) {
+            FactionData f = sorted.get(i);
+            factionById.put(f.getId(), f);
+            factionOrderMap.put(f.getId(), i);
+            factionColorMap.put(f.getId(), f.getColorRgb() & 0xFFFFFF);
+        }
 
         // Build donut segments
         List<InfluenceDonutChartComponent.Segment> segments = new ArrayList<>();
@@ -91,16 +111,17 @@ public final class InfluenceBoardPanelBuilder {
             ));
         }
 
-        InfluenceDonutChartComponent chart = new InfluenceDonutChartComponent(segments, 236, totalNpc, onInspectFaction);
+        InfluenceDonutChartComponent chart = new InfluenceDonutChartComponent(segments, DONUT_SIZE, totalNpc, onInspectFaction);
         List<FactionSpotlightGroup> cornerGroups = new ArrayList<>();
+        List<VillagerHeadCellComponent> villagerCells = new ArrayList<>();
 
         FlowLayout boardContent = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
         boardContent.horizontalAlignment(HorizontalAlignment.CENTER);
         boardContent.padding(Insets.of(4, 6, 4, 4));
-        boardContent.gap(10);
+        boardContent.gap(6);
         boardContent.allowOverflow(true);
 
-        // Title (NO BOLD!)
+        // 1. Pinned Top Title ONLY (NO BOLD!)
         ScaledLabelComponent headerLbl = new ScaledLabelComponent(
                 Component.literal("Влияние фракций").withStyle(ChatFormatting.WHITE),
                 1.4f,
@@ -110,10 +131,51 @@ public final class InfluenceBoardPanelBuilder {
         headerLbl.sizing(Sizing.fill(100), Sizing.fixed(16));
         boardContent.child(headerLbl);
 
-        // Main 3-column layout: Left 2 corners | Donut Chart | Right 2 corners
+        // 2. Responsive Villager Heads Grid (max 3 rows) between title and donut board
+        List<NpcVillagerEntry> villagers = new ArrayList<>(worldData.getNpcVillagers());
+        int fallbackOrder = sorted.size();
+        villagers.sort(Comparator.comparingInt((NpcVillagerEntry v) ->
+                v.getFactionId() != null ? factionOrderMap.getOrDefault(v.getFactionId(), fallbackOrder) : fallbackOrder + 1));
+
+        FactionManager.VillagerGridLayout gridLayout = computeVillagerGridLayout(villagers.size(), GRID_MAX_WIDTH);
+        if (gridLayout.rows() > 0 && gridLayout.cols() > 0) {
+            FlowLayout gridWrapper = Containers.verticalFlow(Sizing.content(), Sizing.content());
+            gridWrapper.horizontalAlignment(HorizontalAlignment.CENTER);
+            gridWrapper.gap(gridLayout.gap());
+            gridWrapper.allowOverflow(true);
+
+            int idx = 0;
+            for (int r = 0; r < gridLayout.rows() && idx < villagers.size(); r++) {
+                FlowLayout rowFlow = Containers.horizontalFlow(Sizing.content(), Sizing.content());
+                rowFlow.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+                rowFlow.gap(gridLayout.gap());
+                rowFlow.allowOverflow(true);
+                for (int c = 0; c < gridLayout.cols() && idx < villagers.size(); c++) {
+                    NpcVillagerEntry villager = villagers.get(idx++);
+                    FactionData ownerFaction = villager.getFactionId() != null ? factionById.get(villager.getFactionId()) : null;
+                    int frameRgb = ownerFaction != null
+                            ? (ownerFaction.getColorRgb() & 0xFFFFFF)
+                            : SpotlightHoverEffect.DEFAULT_NEUTRAL_TINT_RGB;
+
+                    VillagerHeadCellComponent cell = new VillagerHeadCellComponent(
+                            villager,
+                            frameRgb,
+                            gridLayout.cellSize(),
+                            () -> openVillagerDossierModal(worldData, villager, ownerFaction, modalOpener, onInspectFaction)
+                    );
+                    villagerCells.add(cell);
+                    rowFlow.child(cell);
+                }
+                gridWrapper.child(rowFlow);
+            }
+            boardContent.child(gridWrapper);
+        }
+
+        // 3. Main 3-column board shifted down by ~15px below the villager grid
         FlowLayout boardRow = Containers.horizontalFlow(Sizing.content(), Sizing.content());
         boardRow.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
-        boardRow.gap(22);
+        boardRow.gap(20);
+        boardRow.margins(Insets.top(BOARD_SHIFT_DOWN_PX));
         boardRow.allowOverflow(true);
 
         FactionData topLeft = sorted.size() > 0 ? sorted.get(0) : null;
@@ -121,10 +183,10 @@ public final class InfluenceBoardPanelBuilder {
         FactionData bottomLeft = sorted.size() > 2 ? sorted.get(2) : null;
         FactionData bottomRight = sorted.size() > 3 ? sorted.get(3) : null;
 
-        FlowLayout leftCol = Containers.verticalFlow(Sizing.fixed(168), Sizing.fixed(236));
+        FlowLayout leftCol = Containers.verticalFlow(Sizing.fixed(168), Sizing.content());
         leftCol.horizontalAlignment(HorizontalAlignment.CENTER);
         leftCol.verticalAlignment(VerticalAlignment.CENTER);
-        leftCol.gap(24);
+        leftCol.gap(16);
         leftCol.allowOverflow(true);
         if (topLeft != null) {
             FactionSpotlightGroup g = createCornerGroup(worldData, topLeft, dominantIds.contains(topLeft.getId()), onInspectFaction);
@@ -140,10 +202,10 @@ public final class InfluenceBoardPanelBuilder {
 
         boardRow.child(chart);
 
-        FlowLayout rightCol = Containers.verticalFlow(Sizing.fixed(168), Sizing.fixed(236));
+        FlowLayout rightCol = Containers.verticalFlow(Sizing.fixed(168), Sizing.content());
         rightCol.horizontalAlignment(HorizontalAlignment.CENTER);
         rightCol.verticalAlignment(VerticalAlignment.CENTER);
-        rightCol.gap(24);
+        rightCol.gap(16);
         rightCol.allowOverflow(true);
         if (topRight != null) {
             FactionSpotlightGroup g = createCornerGroup(worldData, topRight, dominantIds.contains(topRight.getId()), onInspectFaction);
@@ -159,52 +221,7 @@ public final class InfluenceBoardPanelBuilder {
 
         boardContent.child(boardRow);
 
-        // Bottom 3 simple icon action buttons
-        FlowLayout actionRow = Containers.horizontalFlow(Sizing.content(), Sizing.fixed(30));
-        actionRow.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
-        actionRow.gap(18);
-        actionRow.margins(Insets.top(4));
-
-        // Button 1: Жетон расторжения отношений
-        actionRow.child(createActionIconButton(
-                new ItemStack(Items.SHEARS),
-                "Жетон расторжения отношений",
-                "Купить жетон на снятие вербовки с жителя",
-                0xFF28181B, 0xFF3C2227, 0xFF7D343E,
-                () -> openStubModal(
-                        modalOpener,
-                        "Жетон расторжения отношений",
-                        "Здесь будет меню покупки жетона для расторжения отношений и снятия вербовки с НПС жителя.\n\nФункционал покупки и НПС жители находятся в разработке.",
-                        0xFF7D343E
-                )
-        ));
-
-        // Button 2: Список завербованных жителей
-        actionRow.child(createActionIconButton(
-                new ItemStack(Items.WRITABLE_BOOK),
-                "Список завербованных жителей",
-                "Посмотреть завербованных НПС жителей",
-                0xFF1A202C, 0xFF252E3E, 0xFF4A5872,
-                () -> openResidentsListStubModal(worldData, sorted, modalOpener)
-        ));
-
-        // Button 3: Жетон вербовки жителя
-        actionRow.child(createActionIconButton(
-                new ItemStack(Items.EMERALD),
-                "Жетон вербовки жителя",
-                "Купить жетон на вербовку жителя",
-                0xFF17271E, 0xFF20392B, 0xFF37764D,
-                () -> openStubModal(
-                        modalOpener,
-                        "Жетон вербовки жителя",
-                        "Здесь будет меню покупки жетона для вербовки нейтрального НПС жителя в вашу фракцию.\n\nФункционал покупки и НПС жители находятся в разработке.",
-                        0xFF37764D
-                )
-        ));
-
-        boardContent.child(actionRow);
-
-        SpotlightBoardContainer root = new SpotlightBoardContainer(chart, cornerGroups);
+        SpotlightBoardContainer root = new SpotlightBoardContainer(chart, cornerGroups, villagerCells, factionColorMap);
         root.allowOverflow(true);
 
         if (sorted.size() > 4) {
@@ -229,7 +246,7 @@ public final class InfluenceBoardPanelBuilder {
             root.alignment(HorizontalAlignment.CENTER, VerticalAlignment.TOP);
             root.child(scroll);
         } else {
-            root.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
+            root.alignment(HorizontalAlignment.CENTER, VerticalAlignment.TOP);
             root.child(boardContent);
         }
 
@@ -250,9 +267,9 @@ public final class InfluenceBoardPanelBuilder {
         group.horizontalAlignment(HorizontalAlignment.CENTER);
         group.gap(5);
 
-        // 1. Frameless cropped symbol/logo (64x64)
+        // 1. Frameless cropped symbol/logo (60x60)
         group.child(new FactionLogoComponent(
-                faction.getId(), faction.getLogoHash(), faction.getName(), faction.getColorRgb(), 64, false
+                faction.getId(), faction.getLogoHash(), faction.getName(), faction.getColorRgb(), 60, false
         ));
 
         // 2. Centered Faction Name (NO BOLD, scaled slightly larger)
@@ -354,24 +371,44 @@ public final class InfluenceBoardPanelBuilder {
     /**
      * 3-pass board container:
      * Pass 1: Draws non-spotlighted elements normally.
-     * Pass 2: Draws smooth dim scrim across the board when hovering any faction group or donut arc.
-     * Pass 3: Draws the hovered faction's expanded donut arc + popped-out faction group cleanly above the dim scrim.
+     * Pass 2: Draws smooth subtly tinted dim scrim (faction color or custom RGB override) via {@link SpotlightHoverEffect}.
+     * Pass 3: Draws popped-out villager heads, expanded donut arc, and hovered faction group above the scrim.
      */
     private static final class SpotlightBoardContainer extends FlowLayout {
         private final InfluenceDonutChartComponent donutChart;
         private final List<FactionSpotlightGroup> cornerGroups;
+        private final List<VillagerHeadCellComponent> villagerCells;
+        private final Map<UUID, Integer> factionColorMap;
+        @Nullable
+        private Integer customTintRgbOverride = null;
         private ScrollContainer<FlowLayout> scrollContainer = null;
+        @Nullable
         private UUID lastSpotlightFactionId = null;
+        @Nullable
+        private UUID lastSpotlightVillagerId = null;
+        private int lastSpotlightTintRgb = SpotlightHoverEffect.DEFAULT_NEUTRAL_TINT_RGB;
         private float dimProgress = 0.0f;
 
-        SpotlightBoardContainer(InfluenceDonutChartComponent donutChart, List<FactionSpotlightGroup> cornerGroups) {
+        SpotlightBoardContainer(
+                InfluenceDonutChartComponent donutChart,
+                List<FactionSpotlightGroup> cornerGroups,
+                List<VillagerHeadCellComponent> villagerCells,
+                Map<UUID, Integer> factionColorMap
+        ) {
             super(Sizing.fill(100), Sizing.fill(100), Algorithm.VERTICAL);
             this.donutChart = donutChart;
             this.cornerGroups = cornerGroups;
+            this.villagerCells = villagerCells;
+            this.factionColorMap = factionColorMap;
         }
 
         void setScrollContainer(ScrollContainer<FlowLayout> scrollContainer) {
             this.scrollContainer = scrollContainer;
+        }
+
+        @SuppressWarnings("unused")
+        void setCustomTintColor(@Nullable Integer customTintRgb) {
+            this.customTintRgbOverride = customTintRgb != null ? (customTintRgb & 0xFFFFFF) : null;
         }
 
         private boolean isVisibleInScroll(io.wispforest.owo.ui.core.Component comp) {
@@ -382,63 +419,217 @@ public final class InfluenceBoardPanelBuilder {
 
         @Override
         public void draw(OwoUIDrawContext context, int mouseX, int mouseY, float partialTicks, float delta) {
-            // 1. Detect hovered faction across corner groups & donut arcs
-            UUID groupHover = null;
-            for (FactionSpotlightGroup g : cornerGroups) {
-                if (g.containsPoint(mouseX, mouseY)) {
-                    groupHover = g.factionId;
+            // 1. Detect hovered target across villager grid, corner faction groups, and donut arcs
+            VillagerHeadCellComponent hoveredCell = null;
+            for (VillagerHeadCellComponent cell : villagerCells) {
+                if (cell.containsPoint(mouseX, mouseY)) {
+                    hoveredCell = cell;
                     break;
                 }
             }
-            UUID donutHover = donutChart.computeHoveredFactionId(mouseX, mouseY);
-            UUID hoveredFaction = groupHover != null ? groupHover : donutHover;
+
+            UUID groupHover = null;
+            if (hoveredCell == null) {
+                for (FactionSpotlightGroup g : cornerGroups) {
+                    if (g.containsPoint(mouseX, mouseY)) {
+                        groupHover = g.factionId;
+                        break;
+                    }
+                }
+            }
+            UUID donutHover = (hoveredCell == null && groupHover == null)
+                    ? donutChart.computeHoveredFactionId(mouseX, mouseY)
+                    : null;
+
+            boolean hasHover = hoveredCell != null || groupHover != null || donutHover != null;
+            UUID activeFactionId = hoveredCell != null
+                    ? hoveredCell.getFactionId()
+                    : (groupHover != null ? groupHover : donutHover);
+            UUID activeVillagerId = hoveredCell != null ? hoveredCell.getVillager().getId() : null;
 
             // 2. Smoothly animate dim/pop-out progress
-            float target = hoveredFaction != null ? 1.0f : 0.0f;
-            float step = Math.min(1.0f, Math.max(0.08f, delta * 0.35f));
-            if (dimProgress < target) {
-                dimProgress = Math.min(target, dimProgress + step);
-            } else if (dimProgress > target) {
-                dimProgress = Math.max(target, dimProgress - step);
-            }
+            dimProgress = SpotlightHoverEffect.stepProgress(dimProgress, hasHover, delta);
 
-            if (hoveredFaction != null) {
-                lastSpotlightFactionId = hoveredFaction;
+            if (hasHover) {
+                lastSpotlightFactionId = activeFactionId;
+                lastSpotlightVillagerId = activeVillagerId;
+                int defaultTint = hoveredCell != null
+                        ? hoveredCell.getFrameColorRgb()
+                        : factionColorMap.getOrDefault(activeFactionId, SpotlightHoverEffect.DEFAULT_NEUTRAL_TINT_RGB);
+                lastSpotlightTintRgb = customTintRgbOverride != null ? customTintRgbOverride : defaultTint;
             } else if (dimProgress <= 0.01f) {
                 lastSpotlightFactionId = null;
+                lastSpotlightVillagerId = null;
             }
 
-            boolean spotlightActive = lastSpotlightFactionId != null && dimProgress > 0.01f;
+            boolean spotlightActive = dimProgress > 0.01f
+                    && (lastSpotlightFactionId != null || lastSpotlightVillagerId != null);
 
             // Pass 1: Normal draw, skipping spotlighted elements to prevent ghosting
             donutChart.setSpotlightState(lastSpotlightFactionId, dimProgress);
             for (FactionSpotlightGroup g : cornerGroups) {
-                g.setSkipNormalDraw(spotlightActive && lastSpotlightFactionId.equals(g.factionId));
+                g.setSkipNormalDraw(spotlightActive && lastSpotlightFactionId != null && lastSpotlightFactionId.equals(g.factionId));
             }
+            for (VillagerHeadCellComponent cell : villagerCells) {
+                boolean skip = spotlightActive && shouldSpotlightCell(cell, lastSpotlightVillagerId, lastSpotlightFactionId);
+                cell.setSkipNormalDraw(skip);
+            }
+
             super.draw(context, mouseX, mouseY, partialTicks, delta);
             context.flush();
+
             for (FactionSpotlightGroup g : cornerGroups) {
                 g.setSkipNormalDraw(false);
             }
+            for (VillagerHeadCellComponent cell : villagerCells) {
+                cell.setSkipNormalDraw(false);
+            }
 
-            // Pass 2 & 3: Dim overlay + popped-out spotlighted arc & faction group
+            // Pass 2 & 3: Subtly colored dim scrim + popped-out spotlighted elements
             if (spotlightActive) {
-                int alpha = Math.round(dimProgress * 130.0f);
-                context.fill(this.x, this.y, this.x + this.width, this.y + this.height, (alpha << 24));
-                context.flush();
+                SpotlightHoverEffect.drawTintedScrim(
+                        context, this.x, this.y, this.width, this.height, lastSpotlightTintRgb, dimProgress
+                );
 
-                if (isVisibleInScroll(donutChart)) {
+                if (lastSpotlightFactionId != null && isVisibleInScroll(donutChart)) {
                     donutChart.drawSpotlightArc(context, lastSpotlightFactionId, dimProgress);
                 }
-                for (FactionSpotlightGroup g : cornerGroups) {
-                    if (lastSpotlightFactionId.equals(g.factionId) && isVisibleInScroll(g)) {
-                        g.drawSpotlight(context, mouseX, mouseY, partialTicks, delta, dimProgress);
-                        break;
+                if (lastSpotlightFactionId != null) {
+                    for (FactionSpotlightGroup g : cornerGroups) {
+                        if (lastSpotlightFactionId.equals(g.factionId) && isVisibleInScroll(g)) {
+                            g.drawSpotlight(context, mouseX, mouseY, partialTicks, delta, dimProgress);
+                            break;
+                        }
+                    }
+                }
+                for (VillagerHeadCellComponent cell : villagerCells) {
+                    if (shouldSpotlightCell(cell, lastSpotlightVillagerId, lastSpotlightFactionId) && isVisibleInScroll(cell)) {
+                        boolean primary = lastSpotlightVillagerId != null
+                                && lastSpotlightVillagerId.equals(cell.getVillager().getId());
+                        cell.drawSpotlight(context, dimProgress, primary);
                     }
                 }
                 context.flush();
             }
         }
+
+        private static boolean shouldSpotlightCell(
+                VillagerHeadCellComponent cell,
+                @Nullable UUID targetVillagerId,
+                @Nullable UUID targetFactionId
+        ) {
+            if (targetVillagerId != null) {
+                return targetVillagerId.equals(cell.getVillager().getId());
+            }
+            return targetFactionId != null && targetFactionId.equals(cell.getFactionId());
+        }
+    }
+
+    private static void openVillagerDossierModal(
+            CharacterWorldData worldData,
+            NpcVillagerEntry villager,
+            @Nullable FactionData faction,
+            Function<FlowLayout, OverlayContainer<FlowLayout>> modalOpener,
+            Consumer<UUID> onInspectFaction
+    ) {
+        int frameRgb = faction != null ? (faction.getColorRgb() & 0xFFFFFF) : SpotlightHoverEffect.DEFAULT_NEUTRAL_TINT_RGB;
+        FactionColorTheme theme = FactionColorTheme.fromRgb(frameRgb);
+
+        FlowLayout modal = Containers.verticalFlow(Sizing.fixed(278), Sizing.content());
+        modal.surface(Surface.flat(theme.panelBgArgb()).and(Surface.outline(theme.accentArgb())));
+        modal.padding(Insets.of(12));
+        modal.gap(8);
+        modal.zIndex(10);
+
+        OverlayContainer<FlowLayout> overlay = modalOpener.apply(modal);
+
+        // Header with villager head portrait + name + faction + close button
+        FlowLayout header = Containers.horizontalFlow(Sizing.fill(100), Sizing.content());
+        header.verticalAlignment(VerticalAlignment.CENTER);
+        header.gap(8);
+
+        header.child(new VillagerHeadCellComponent(villager, frameRgb, 32, null));
+
+        FlowLayout titleCol = Containers.verticalFlow(Sizing.fixed(184), Sizing.content());
+        titleCol.gap(2);
+        ScaledLabelComponent nameTitle = new ScaledLabelComponent(
+                Component.literal(villager.getName()).withStyle(ChatFormatting.WHITE),
+                1.15f,
+                0xFFFFFFFF,
+                false
+        );
+        nameTitle.sizing(Sizing.fixed(184), Sizing.fixed(12));
+        titleCol.child(nameTitle);
+
+        Component subComp = faction != null
+                ? Component.literal(faction.getName()).withColor(theme.dominantGlowArgb())
+                : Component.literal("Нейтральный житель").withStyle(ChatFormatting.GRAY);
+        LabelComponent factionLbl = Components.label(subComp);
+        factionLbl.maxWidth(184);
+        titleCol.child(factionLbl);
+        header.child(titleCol);
+
+        header.child(Components.spacer());
+        header.child(createSimpleBtn("✕", 16, 16, theme.cardBgArgb(), theme.cardHoverArgb(), theme.accentArgb(), overlay::remove));
+        modal.child(header);
+
+        modal.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofRgb(theme.borderSubtleArgb())));
+
+        // Dossier fields
+        FlowLayout fieldsBox = Containers.verticalFlow(Sizing.fill(100), Sizing.content());
+        fieldsBox.surface(Surface.flat(theme.cardBgArgb()).and(Surface.outline(theme.borderSubtleArgb())));
+        fieldsBox.padding(Insets.of(8, 8, 9, 9));
+        fieldsBox.gap(5);
+
+        boolean recruited = villager.isRecruited();
+        int days = villager.getDaysRecruited(Math.max(1, worldData.getTotalDays()));
+        String recruitedDateText = recruited ? villager.getRecruitedDate() : "Не завербован";
+        String daysText = recruited ? (days == 0 ? "0 дн. (сегодня)" : days + " дн.") : "—";
+
+        fieldsBox.child(createDossierRow("Имя:", villager.getName(), 0xFFFFFFFF));
+        fieldsBox.child(createDossierRow("Профессия:", villager.getProfession(), 0xFFD6DCE8));
+        fieldsBox.child(createDossierRow("Ранг:", villager.formatRank(), theme.dominantGlowArgb()));
+        fieldsBox.child(createDossierRow("Локация:", villager.getLocation(), 0xFFD6DCE8));
+        fieldsBox.child(createDossierRow("Дата вербовки:", recruitedDateText, recruited ? 0xFFD6DCE8 : 0xFF9AA2B2));
+        fieldsBox.child(createDossierRow("Дней завербован:", daysText, recruited ? 0xFF8BE28B : 0xFF9AA2B2));
+        modal.child(fieldsBox);
+
+        // Footer buttons
+        FlowLayout footer = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
+        footer.horizontalAlignment(HorizontalAlignment.CENTER);
+        footer.gap(8);
+        if (faction != null && onInspectFaction != null) {
+            footer.child(createSimpleBtn(
+                    "Фракция",
+                    96,
+                    20,
+                    theme.cardBgArgb(),
+                    theme.cardHoverArgb(),
+                    theme.accentArgb(),
+                    () -> {
+                        overlay.remove();
+                        onInspectFaction.accept(faction.getId());
+                    }
+            ));
+        }
+        footer.child(createSimpleBtn("Закрыть", 96, 20, 0xFF22262E, 0xFF2E3440, theme.accentArgb(), overlay::remove));
+        modal.child(footer);
+    }
+
+    private static FlowLayout createDossierRow(String key, String value, int valueArgb) {
+        FlowLayout row = Containers.horizontalFlow(Sizing.fill(100), Sizing.content());
+        row.verticalAlignment(VerticalAlignment.TOP);
+        row.gap(6);
+
+        LabelComponent keyLbl = Components.label(Component.literal(key).withStyle(ChatFormatting.GRAY));
+        keyLbl.sizing(Sizing.fixed(92), Sizing.content());
+        keyLbl.maxWidth(92);
+        row.child(keyLbl);
+
+        LabelComponent valLbl = Components.label(Component.literal(value).withColor(valueArgb));
+        valLbl.maxWidth(136);
+        row.child(valLbl);
+        return row;
     }
 
     private static FlowLayout createOverflowRow(
@@ -479,87 +670,6 @@ public final class InfluenceBoardPanelBuilder {
             return false;
         });
         return row;
-    }
-
-    private static FlowLayout createActionIconButton(
-            ItemStack iconStack,
-            String title,
-            String tooltipDesc,
-            int bg, int hover, int border,
-            Runnable onClick
-    ) {
-        FlowLayout btn = Containers.horizontalFlow(Sizing.fixed(42), Sizing.fixed(30));
-        btn.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
-        btn.surface(Surface.flat(bg).and(Surface.outline(border)));
-        btn.cursorStyle(CursorStyle.HAND);
-        btn.tooltip(Component.literal(title + "\n" + tooltipDesc).withStyle(ChatFormatting.GRAY));
-
-        ItemComponent ic = Components.item(iconStack);
-        ic.sizing(Sizing.fixed(16), Sizing.fixed(16));
-        btn.child(ic);
-
-        btn.mouseEnter().subscribe(() -> btn.surface(Surface.flat(hover).and(Surface.outline(border))));
-        btn.mouseLeave().subscribe(() -> btn.surface(Surface.flat(bg).and(Surface.outline(border))));
-        btn.mouseDown().subscribe((mx, my, button) -> {
-            if (button == 0) {
-                UiSoundHelper.playButtonClick();
-                onClick.run();
-                return true;
-            }
-            return false;
-        });
-        return btn;
-    }
-
-    private static void openStubModal(
-            Function<FlowLayout, OverlayContainer<FlowLayout>> modalOpener,
-            String title,
-            String body,
-            int outlineColor
-    ) {
-        FlowLayout modal = Containers.verticalFlow(Sizing.fixed(290), Sizing.content());
-        modal.surface(Surface.flat(0xFF14171E).and(Surface.outline(outlineColor)));
-        modal.padding(Insets.of(12));
-        modal.gap(8);
-        modal.zIndex(10);
-
-        OverlayContainer<FlowLayout> overlay = modalOpener.apply(modal);
-
-        FlowLayout header = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(18));
-        header.verticalAlignment(VerticalAlignment.CENTER);
-        header.child(Components.label(Component.literal(title).withStyle(ChatFormatting.WHITE)));
-        header.child(Components.spacer());
-        header.child(createSimpleBtn("✕", 16, 16, 0xFF22262E, 0xFF353B47, 0xFF4A5263, overlay::remove));
-        modal.child(header);
-        modal.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofRgb(0xFF2E3442)));
-
-        LabelComponent bodyLbl = Components.label(Component.literal(body).withStyle(ChatFormatting.GRAY));
-        bodyLbl.maxWidth(266);
-        modal.child(bodyLbl);
-
-        FlowLayout footer = Containers.horizontalFlow(Sizing.fill(100), Sizing.fixed(22));
-        footer.horizontalAlignment(HorizontalAlignment.CENTER);
-        footer.child(createSimpleBtn("Закрыть", 110, 20, 0xFF22262E, 0xFF2E3440, 0xFF454B58, overlay::remove));
-        modal.child(footer);
-    }
-
-    private static void openResidentsListStubModal(
-            CharacterWorldData worldData,
-            List<FactionData> sorted,
-            Function<FlowLayout, OverlayContainer<FlowLayout>> modalOpener
-    ) {
-        int totalNpc = FactionManager.getEffectiveTotalNpcPopulation(worldData);
-        int neutralNpc = Math.max(0, worldData.getNeutralNpcCount());
-        StringBuilder sb = new StringBuilder();
-        sb.append("Всего НПС в поселении: ").append(totalNpc).append("\n");
-        sb.append("Нейтральных (свободных): ").append(neutralNpc).append("\n\n");
-        for (FactionData f : sorted) {
-            int pct = FactionManager.getInfluencePercent(worldData, f);
-            sb.append("• ").append(f.getName()).append(": ")
-                    .append(f.getRecruitedNpcCount()).append(" жит. (").append(pct).append("%)\n");
-        }
-        sb.append("\nПоимённый список НПС жителей появится в следующем обновлении.");
-        openStubModal(modalOpener, "Завербованные жители (НПС)", sb.toString(), 0xFF4A5872);
     }
 
     private static FlowLayout createSimpleBtn(String label, int w, int h, int bg, int hover, int border, Runnable onClick) {

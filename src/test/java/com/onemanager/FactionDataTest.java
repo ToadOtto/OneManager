@@ -1,5 +1,6 @@
 package com.onemanager;
 
+import com.onemanager.client.gui.components.SpotlightHoverEffect;
 import com.onemanager.data.ActiveCharacter;
 import com.onemanager.data.CharacterWorldData;
 import com.onemanager.data.DeadCharacter;
@@ -9,6 +10,7 @@ import com.onemanager.faction.FactionBannerData;
 import com.onemanager.faction.FactionData;
 import com.onemanager.faction.FactionHistoryEntry;
 import com.onemanager.faction.FactionManager;
+import com.onemanager.faction.NpcVillagerEntry;
 import com.onemanager.reputation.ReputationManager;
 import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.Test;
@@ -227,5 +229,118 @@ public class FactionDataTest {
             assertTrue(toml.contains("modId=\"antiqueatlas\""), "Expected antiqueatlas modId");
             assertTrue(toml.contains("version=\"8.0.1\""), "Expected version 8.0.1");
         }
+    }
+
+    @Test
+    public void testNpcVillagerNbtRoundtripAndRankFormatting() {
+        assertEquals("Новичок (1)", NpcVillagerEntry.formatRank(0));
+        assertEquals("Новичок (1)", NpcVillagerEntry.formatRank(1));
+        assertEquals("Подмастерье (2)", NpcVillagerEntry.formatRank(2));
+        assertEquals("Ремесленник (3)", NpcVillagerEntry.formatRank(3));
+        assertEquals("Мастер (4)", NpcVillagerEntry.formatRank(4));
+        assertEquals("Грандмастер (5)", NpcVillagerEntry.formatRank(5));
+        assertEquals("Грандмастер (5)", NpcVillagerEntry.formatRank(9));
+
+        UUID villagerId = UUID.randomUUID();
+        UUID factionId = UUID.randomUUID();
+        NpcVillagerEntry recruited = new NpcVillagerEntry(
+                villagerId, "Алрик Ворн", "Алхимик", 4, "Башня Арканов", factionId, "День 3", 3
+        );
+        NpcVillagerEntry loadedRecruited = NpcVillagerEntry.fromNBT(recruited.toNBT());
+        assertEquals(villagerId, loadedRecruited.getId());
+        assertEquals("Алрик Ворн", loadedRecruited.getName());
+        assertEquals("Алхимик", loadedRecruited.getProfession());
+        assertEquals("Мастер (4)", loadedRecruited.formatRank());
+        assertEquals("Башня Арканов", loadedRecruited.getLocation());
+        assertEquals(factionId, loadedRecruited.getFactionId());
+        assertEquals("День 3", loadedRecruited.getRecruitedDate());
+        assertEquals(3, loadedRecruited.getRecruitedDay());
+        assertEquals(7, loadedRecruited.getDaysRecruited(10));
+        assertTrue(loadedRecruited.isRecruited());
+
+        NpcVillagerEntry neutral = new NpcVillagerEntry(
+                UUID.randomUUID(), "Нейтан Лоу", "Писарь", 2, "Окраина поселения", null, "День 5", 5
+        );
+        NpcVillagerEntry loadedNeutral = NpcVillagerEntry.fromNBT(neutral.toNBT());
+        assertFalse(loadedNeutral.isRecruited());
+        assertNull(loadedNeutral.getFactionId());
+        assertEquals("", loadedNeutral.getRecruitedDate());
+        assertEquals(0, loadedNeutral.getRecruitedDay());
+        assertEquals(0, loadedNeutral.getDaysRecruited(10));
+        assertEquals("Подмастерье (2)", loadedNeutral.formatRank());
+    }
+
+    @Test
+    public void testSeededNpcVillagersAndRemoveFactionReturnsToNeutral() {
+        CharacterWorldData worldData = new CharacterWorldData();
+        worldData.ensureTestFactionsSeeded();
+
+        List<NpcVillagerEntry> villagers = worldData.getNpcVillagers();
+        assertEquals(20, villagers.size());
+
+        FactionData mages = worldData.getFactionByName("Гильдия Магов");
+        FactionData knights = worldData.getFactionByName("Орден Рыцарей");
+        FactionData merchants = worldData.getFactionByName("Союз Торговцев");
+        FactionData forest = worldData.getFactionByName("Лесной Клан");
+        assertNotNull(mages);
+        assertNotNull(knights);
+        assertNotNull(merchants);
+        assertNotNull(forest);
+
+        long magesNpc = villagers.stream().filter(v -> mages.getId().equals(v.getFactionId())).count();
+        long knightsNpc = villagers.stream().filter(v -> knights.getId().equals(v.getFactionId())).count();
+        long merchantsNpc = villagers.stream().filter(v -> merchants.getId().equals(v.getFactionId())).count();
+        long forestNpc = villagers.stream().filter(v -> forest.getId().equals(v.getFactionId())).count();
+        long neutralNpc = villagers.stream().filter(v -> v.getFactionId() == null).count();
+
+        assertEquals(10, magesNpc);
+        assertEquals(5, knightsNpc);
+        assertEquals(2, merchantsNpc);
+        assertEquals(1, forestNpc);
+        assertEquals(2, neutralNpc);
+
+        // Removing a faction turns its villagers into neutral residents
+        assertTrue(worldData.removeFaction(merchants.getId(), null));
+        long neutralAfterRemove = worldData.getNpcVillagers().stream().filter(v -> v.getFactionId() == null).count();
+        assertEquals(4, neutralAfterRemove);
+
+        // NBT save/load preserves villagers
+        CompoundTag saved = worldData.save(new CompoundTag());
+        CharacterWorldData reloaded = CharacterWorldData.load(saved);
+        assertEquals(20, reloaded.getNpcVillagers().size());
+    }
+
+    @Test
+    public void testVillagerGridLayoutCappedAtThreeRowsAndFitsWidth() {
+        FactionManager.VillagerGridLayout empty = FactionManager.computeVillagerGridLayout(0, 580);
+        assertEquals(0, empty.rows());
+
+        int[] counts = {1, 10, 20, 30, 60, 120};
+        for (int count : counts) {
+            FactionManager.VillagerGridLayout layout = FactionManager.computeVillagerGridLayout(count, 580);
+            assertTrue(layout.rows() >= 1 && layout.rows() <= 3, "Rows must be 1..3 for count=" + count);
+            assertTrue(layout.rows() * layout.cols() >= count, "Capacity must cover count=" + count);
+            int totalWidth = layout.cols() * layout.cellSize() + Math.max(0, layout.cols() - 1) * layout.gap();
+            if (layout.cellSize() > 8) {
+                assertTrue(totalWidth <= 580, "Width " + totalWidth + " exceeded 580 for count=" + count);
+            }
+        }
+    }
+
+    @Test
+    public void testSpotlightHoverTintedScrimArgb() {
+        int argb = SpotlightHoverEffect.computeTintedScrimArgb(0xC93030, 1.0f);
+        int alpha = (argb >>> 24) & 0xFF;
+        int r = (argb >> 16) & 0xFF;
+        int g = (argb >> 8) & 0xFF;
+        int b = argb & 0xFF;
+
+        assertEquals(SpotlightHoverEffect.DEFAULT_MAX_SCRIM_ALPHA, alpha);
+        assertTrue(r > g && r > b, "Red faction tint must raise R component above G and B");
+        assertTrue(r < 45, "Tint should remain subtle and barely noticeable on dark scrim");
+
+        int halfAlpha = (SpotlightHoverEffect.computeTintedScrimArgb(0x2B7EC1, 0.5f) >>> 24) & 0xFF;
+        assertEquals(Math.round(SpotlightHoverEffect.DEFAULT_MAX_SCRIM_ALPHA * 0.5f), halfAlpha);
+        assertEquals(0, (SpotlightHoverEffect.computeTintedScrimArgb(0x2B7EC1, 0.0f) >>> 24) & 0xFF);
     }
 }

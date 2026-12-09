@@ -7,6 +7,7 @@ import com.onemanager.faction.FactionData;
 import com.onemanager.faction.FactionHistoryEntry;
 import com.onemanager.faction.FactionLogoStorage;
 import com.onemanager.faction.FactionManager;
+import com.onemanager.faction.NpcVillagerEntry;
 import com.onemanager.heist.HeistSession;
 import com.onemanager.reputation.ReputationChange;
 import com.onemanager.reputation.ReputationManager;
@@ -77,6 +78,7 @@ public class CharacterWorldData extends SavedData {
     public static final String KEY_TOTAL_NPC_POPULATION = "faction_total_npc_population";
     public static final String KEY_NEUTRAL_NPC_COUNT = "faction_neutral_npc_count";
     public static final String KEY_FACTIONS_SEEDED = "factions_seeded";
+    public static final String KEY_NPC_VILLAGERS = "faction_npc_villagers";
 
     public static final int DEFAULT_TAX_RATE = 10;
     public static final int TAX_CYCLE_TICKS = 24000; // 20 minutes (20 * 60 * 20) = 1 in-game day
@@ -110,6 +112,7 @@ public class CharacterWorldData extends SavedData {
     private long totalTreasuryDeposited = 0L;
     private String foundationDate = "";
     private final Map<UUID, FactionData> factions = new ConcurrentHashMap<>();
+    private final List<NpcVillagerEntry> npcVillagers = new CopyOnWriteArrayList<>();
     private int totalNpcPopulation = FactionManager.DEFAULT_TEST_TOTAL_NPC;
     private int neutralNpcCount = FactionManager.DEFAULT_TEST_NEUTRAL_NPC;
     private boolean factionsSeeded = false;
@@ -263,6 +266,11 @@ public class CharacterWorldData extends SavedData {
         if (!factionsSeeded && factions.isEmpty()) {
             FactionManager.seedInitialTestFactions(this);
             setDirty();
+            return;
+        }
+        if (npcVillagers.isEmpty() && (!factions.isEmpty() || totalNpcPopulation > 0)) {
+            FactionManager.seedNpcVillagersMatchingCounts(this);
+            setDirty();
         }
     }
 
@@ -273,6 +281,7 @@ public class CharacterWorldData extends SavedData {
             }
         }
         factions.clear();
+        npcVillagers.clear();
         for (PlayerCharacterData pd : players.values()) {
             pd.clearFaction();
         }
@@ -455,12 +464,43 @@ public class CharacterWorldData extends SavedData {
                 pd.clearFaction();
             }
         }
+        for (NpcVillagerEntry villager : npcVillagers) {
+            if (factionId.equals(villager.getFactionId())) {
+                villager.setFactionId(null);
+            }
+        }
 
         if (server != null) {
             FactionLogoStorage.deleteLogo(server, factionId);
         }
         setDirty();
         return true;
+    }
+
+    public List<NpcVillagerEntry> getNpcVillagers() {
+        return Collections.unmodifiableList(npcVillagers);
+    }
+
+    public void setNpcVillagers(List<NpcVillagerEntry> entries) {
+        npcVillagers.clear();
+        if (entries != null) {
+            npcVillagers.addAll(entries);
+        }
+        setDirty();
+    }
+
+    public void addNpcVillager(NpcVillagerEntry entry) {
+        if (entry != null) {
+            npcVillagers.add(entry);
+            setDirty();
+        }
+    }
+
+    public void clearNpcVillagers() {
+        if (!npcVillagers.isEmpty()) {
+            npcVillagers.clear();
+            setDirty();
+        }
     }
 
     public int getTotalNpcPopulation() {
@@ -1413,6 +1453,11 @@ public class CharacterWorldData extends SavedData {
         compoundTag.putInt(KEY_TOTAL_NPC_POPULATION, totalNpcPopulation);
         compoundTag.putInt(KEY_NEUTRAL_NPC_COUNT, neutralNpcCount);
         compoundTag.putBoolean(KEY_FACTIONS_SEEDED, factionsSeeded);
+        ListTag npcList = new ListTag();
+        for (NpcVillagerEntry v : npcVillagers) {
+            npcList.add(v.toNBT());
+        }
+        compoundTag.put(KEY_NPC_VILLAGERS, npcList);
 
         return compoundTag;
     }
@@ -1549,6 +1594,16 @@ public class CharacterWorldData extends SavedData {
                         worldData.factions.put(fd.getId(), fd);
                     } catch (Exception e) {
                         OneManager.LOGGER.error("Failed to load faction from tag", e);
+                    }
+                }
+            }
+            if (compoundTag.contains(KEY_NPC_VILLAGERS, Tag.TAG_LIST)) {
+                ListTag npcList = compoundTag.getList(KEY_NPC_VILLAGERS, Tag.TAG_COMPOUND);
+                for (int i = 0; i < npcList.size(); i++) {
+                    try {
+                        worldData.npcVillagers.add(NpcVillagerEntry.fromNBT(npcList.getCompound(i)));
+                    } catch (Exception e) {
+                        OneManager.LOGGER.error("Failed to load npc villager from tag", e);
                     }
                 }
             }

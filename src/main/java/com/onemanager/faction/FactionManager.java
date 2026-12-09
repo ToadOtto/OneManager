@@ -3,6 +3,7 @@ package com.onemanager.faction;
 import com.onemanager.data.CharacterWorldData;
 import com.onemanager.data.PlayerCharacterData;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -200,5 +201,114 @@ public final class FactionManager {
         worldData.putSeededFaction(merchants);
         worldData.putSeededFaction(forest);
         worldData.setFactionsSeeded(true);
+        seedNpcVillagersMatchingCounts(worldData);
+    }
+
+    public record VillagerGridLayout(int rows, int cols, int cellSize, int gap) {}
+
+    /**
+     * Computes a responsive villager-head grid layout capped at 3 rows maximum.
+     * Dynamically scales down cell size and gap so any number of villagers fits within {@code maxWidthPx}.
+     */
+    public static VillagerGridLayout computeVillagerGridLayout(int villagerCount, int maxWidthPx) {
+        if (villagerCount <= 0) {
+            return new VillagerGridLayout(0, 0, 0, 0);
+        }
+        int safeMaxWidth = Math.max(80, maxWidthPx);
+        int rows = villagerCount <= 10 ? 1 : (villagerCount <= 24 ? 2 : 3);
+        int cols = (int) Math.ceil(villagerCount / (double) rows);
+        int cellSize = rows == 1 ? 24 : (rows == 2 ? 22 : 18);
+        int gap = rows == 1 ? 5 : (rows == 2 ? 4 : 3);
+
+        while (cols > 1 && (cols * cellSize + (cols - 1) * gap) > safeMaxWidth && cellSize > 8) {
+            cellSize--;
+            if (cellSize <= 14 && gap > 2) {
+                gap = 2;
+            }
+        }
+        return new VillagerGridLayout(rows, cols, cellSize, gap);
+    }
+
+    private static final String[] SAMPLE_VILLAGER_NAMES = {
+            "Алрик Ворн", "Мирабель Тейн", "Корвин Блек", "Лира Серебряная", "Тадеуш Грей",
+            "Элоиза Шторм", "Годрик Стальной", "Сильвия Кров", "Бранд Железный", "Авелин Райт",
+            "Даррен Холт", "Ровена Вейс", "Торвальд Дорн", "Селина Марш", "Каспар Финч",
+            "Марта Брук", "Освин Вест", "Берта Крест", "Йенс Коваль", "Нейтан Лоу"
+    };
+
+    private static final String[] SAMPLE_PROFESSIONS = {
+            "Алхимик", "Библиотекарь", "Кузнец", "Бронник", "Оружейник",
+            "Картограф", "Фермер", "Торговец", "Каменщик", "Ткач",
+            "Рыбак", "Кожевник", "Мясник", "Лучник", "Пастух",
+            "Плотник", "Травник", "Стеклодув", "Ювелир", "Писарь"
+    };
+
+    private static final int[] SAMPLE_RANKS = {
+            4, 3, 2, 5, 2,
+            4, 3, 2, 1, 3,
+            4, 3, 2, 4, 2,
+            3, 2, 1, 2, 1
+    };
+
+    private static final String[] SAMPLE_LOCATIONS = {
+            "Башня Арканов", "Квартал Магов", "Восточная Цитадель", "Северные ворота",
+            "Торговая площадь", "Рыночные ряды", "Лесная застава", "Окраина поселения"
+    };
+
+    /**
+     * Populates {@link CharacterWorldData#getNpcVillagers()} to match each faction's recruitedNpcCount
+     * plus neutralNpcCount using deterministic IDs and realistic sample dossier attributes.
+     */
+    public static void seedNpcVillagersMatchingCounts(CharacterWorldData worldData) {
+        if (worldData == null) return;
+        worldData.clearNpcVillagers();
+
+        List<FactionData> sorted = getFactionsSortedByInfluence(worldData);
+        int currentTotalDays = Math.max(1, worldData.getTotalDays());
+        int index = 0;
+
+        for (FactionData f : sorted) {
+            int count = Math.max(0, f.getRecruitedNpcCount());
+            String location = pickLocationForFaction(f);
+            for (int k = 0; k < count; k++) {
+                UUID id = UUID.nameUUIDFromBytes(("onemanager:npc:" + index).getBytes(StandardCharsets.UTF_8));
+                String name = index < SAMPLE_VILLAGER_NAMES.length
+                        ? SAMPLE_VILLAGER_NAMES[index]
+                        : "Житель #" + (index + 1);
+                String prof = SAMPLE_PROFESSIONS[index % SAMPLE_PROFESSIONS.length];
+                int rank = SAMPLE_RANKS[index % SAMPLE_RANKS.length];
+                int ageDays = (index * 3 + k) % Math.max(1, currentTotalDays + 14);
+                int recDay = Math.max(1, currentTotalDays - (ageDays % Math.max(1, currentTotalDays)));
+                String recDate = "День " + recDay;
+                worldData.addNpcVillager(new NpcVillagerEntry(
+                        id, name, prof, rank, location, f.getId(), recDate, recDay
+                ));
+                index++;
+            }
+        }
+
+        int neutral = Math.max(0, worldData.getNeutralNpcCount());
+        for (int n = 0; n < neutral; n++) {
+            UUID id = UUID.nameUUIDFromBytes(("onemanager:npc:" + index).getBytes(StandardCharsets.UTF_8));
+            String name = index < SAMPLE_VILLAGER_NAMES.length
+                    ? SAMPLE_VILLAGER_NAMES[index]
+                    : "Житель #" + (index + 1);
+            String prof = SAMPLE_PROFESSIONS[index % SAMPLE_PROFESSIONS.length];
+            int rank = SAMPLE_RANKS[index % SAMPLE_RANKS.length];
+            String location = SAMPLE_LOCATIONS[6 + (n % 2)];
+            worldData.addNpcVillager(new NpcVillagerEntry(
+                    id, name, prof, rank, location, null, "", 0
+            ));
+            index++;
+        }
+    }
+
+    private static String pickLocationForFaction(FactionData f) {
+        String lower = f.getName().toLowerCase();
+        if (lower.contains("маг")) return "Башня Арканов";
+        if (lower.contains("рыцар")) return "Восточная Цитадель";
+        if (lower.contains("торгов")) return "Торговая площадь";
+        if (lower.contains("лес")) return "Лесная застава";
+        return f.getResidence().isEmpty() ? "Центр поселения" : f.getResidence();
     }
 }
