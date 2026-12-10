@@ -260,7 +260,7 @@ public final class MyFactionPanelBuilder {
         switch (activeSubTab) {
             case OVERVIEW -> buildOverviewTab(body, worldData, faction, theme, scrollbar);
             case HISTORY -> buildHistoryTab(body, worldData, faction, isMyFaction, theme, scrollbar);
-            case FOLLOWERS -> buildFollowersTab(body, worldData, faction, theme, scrollbar, host);
+            case FOLLOWERS -> buildFollowersTab(body, worldData, faction, isMyFaction, theme, scrollbar, host);
             case PROGRESS -> buildProgressTab(body, theme);
         }
         root.child(body);
@@ -450,11 +450,6 @@ public final class MyFactionPanelBuilder {
         memScroll.scrollbarThiccness(4);
         rightCol.child(memScroll);
 
-        rightCol.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofArgb(theme.borderSubtleArgb())));
-        rightCol.child(Components.label(
-                Component.literal("Завербовано НПС: " + faction.getRecruitedNpcCount()).withStyle(ChatFormatting.GRAY)
-        ));
-
         columns.child(rightCol);
         parent.child(columns);
     }
@@ -617,6 +612,7 @@ public final class MyFactionPanelBuilder {
             FlowLayout parent,
             CharacterWorldData worldData,
             FactionData faction,
+            boolean isMyFaction,
             FactionColorTheme theme,
             ScrollContainer.Scrollbar scrollbar,
             HostCallbacks host
@@ -646,7 +642,7 @@ public final class MyFactionPanelBuilder {
         centerTitleCol.alignment(HorizontalAlignment.CENTER, VerticalAlignment.CENTER);
         centerTitleCol.gap(1);
 
-        String titleStr = "Ваши последователи: " + followers.size();
+        String titleStr = (isMyFaction ? "Ваши последователи: " : "Последователи: ") + followers.size();
         ScaledLabelComponent followersTitle = new ScaledLabelComponent(
                 Component.literal(titleStr),
                 1.15f,
@@ -679,38 +675,40 @@ public final class MyFactionPanelBuilder {
         centerTitleCol.child(weeklyRow);
         topRow.child(centerTitleCol);
 
-        FlowLayout tokenButtonsRow = Containers.horizontalFlow(Sizing.fill(100), Sizing.fill(100));
-        tokenButtonsRow.verticalAlignment(VerticalAlignment.CENTER);
+        if (isMyFaction) {
+            FlowLayout tokenButtonsRow = Containers.horizontalFlow(Sizing.fill(100), Sizing.fill(100));
+            tokenButtonsRow.verticalAlignment(VerticalAlignment.CENTER);
 
-        tokenButtonsRow.child(createTokenActionButton(
-                new ItemStack(Items.SHEARS),
-                "Жетон расторжения",
-                "Жетон расторжения отношений\nКупить жетон на снятие вербовки с жителя",
-                0xFF2B1418, 0xFF3E1C22, 0xFFD9444A,
-                () -> openTokenStubModal(
-                        host,
-                        "Жетон расторжения отношений",
-                        "Здесь будет меню покупки жетона для расторжения отношений и снятия вербовки с жителя вашей фракции.\n\nФункционал покупки и управления НПС жителями находится в разработке.",
-                        0xFFD9444A
-                )
-        ));
+            tokenButtonsRow.child(createTokenActionButton(
+                    new ItemStack(Items.SHEARS),
+                    "Жетон расторжения",
+                    "Жетон расторжения отношений\nКупить жетон на снятие вербовки с жителя",
+                    0xFF2B1418, 0xFF3E1C22, 0xFFD9444A,
+                    () -> openTokenStubModal(
+                            host,
+                            "Жетон расторжения отношений",
+                            "Здесь будет меню покупки жетона для расторжения отношений и снятия вербовки с жителя вашей фракции.\n\nФункционал покупки и управления НПС жителями находится в разработке.",
+                            0xFFD9444A
+                    )
+            ));
 
-        tokenButtonsRow.child(hSpacer());
+            tokenButtonsRow.child(hSpacer());
 
-        tokenButtonsRow.child(createTokenActionButton(
-                new ItemStack(Items.EMERALD),
-                "Жетон вербовки",
-                "Жетон вербовки жителя\nКупить жетон на вербовку нейтрального жителя во фракцию",
-                0xFF142A1C, 0xFF1E3E29, 0xFF3FB950,
-                () -> openTokenStubModal(
-                        host,
-                        "Жетон вербовки жителя",
-                        "Здесь будет меню покупки жетона для вербовки нейтрального НПС жителя в вашу фракцию.\n\nФункционал покупки и управления НПС жителями находится в разработке.",
-                        0xFF3FB950
-                )
-        ));
+            tokenButtonsRow.child(createTokenActionButton(
+                    new ItemStack(Items.EMERALD),
+                    "Жетон вербовки",
+                    "Жетон вербовки жителя\nКупить жетон на вербовку нейтрального жителя во фракцию",
+                    0xFF142A1C, 0xFF1E3E29, 0xFF3FB950,
+                    () -> openTokenStubModal(
+                            host,
+                            "Жетон вербовки жителя",
+                            "Здесь будет меню покупки жетона для вербовки нейтрального НПС жителя в вашу фракцию.\n\nФункционал покупки и управления НПС жителями находится в разработке.",
+                            0xFF3FB950
+                    )
+            ));
 
-        topRow.child(tokenButtonsRow);
+            topRow.child(tokenButtonsRow);
+        }
         container.child(topRow);
         container.child(Components.box(Sizing.fill(100), Sizing.fixed(1)).color(Color.ofArgb(theme.borderSubtleArgb())));
 
